@@ -499,6 +499,22 @@ class TestSettingsEndpoints:
 
         agent.update_llm.assert_called_once_with(base_url="http://localhost:9999/v1")
 
+    async def test_update_llm_thinking_propagates_to_agent(self):
+        agent = AsyncMock()
+        updated = _make_settings(llm_thinking=True)
+        settings_action = AsyncMock()
+        settings_action.update.return_value = updated
+        request = _make_request(
+            cookies=_auth_cookies(),
+            headers=_csrf_headers(),
+            settings_action=settings_action,
+            agent=agent,
+        )
+
+        await update_setting(request, key="llm_thinking", value="true")
+
+        agent.update_llm.assert_called_once_with(thinking=True)
+
     async def test_update_action_error_returns_toast(self):
         settings_action = AsyncMock()
         settings_action.update.side_effect = ValueError("Unbekannte Einstellung: 'postgres_password'")

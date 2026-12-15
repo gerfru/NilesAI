@@ -135,6 +135,7 @@ class NilesAgent:
         self.llm_temperature_chat = config.llm_temperature_chat
         self.llm_max_tokens = config.llm_max_tokens
         self.llm_num_ctx = config.llm_num_ctx
+        self.llm_thinking = config.llm_thinking
         self._ctx = ContextBuilder(
             config=config,
             contacts=contacts,
@@ -153,8 +154,10 @@ class NilesAgent:
             http_client=http_client,
         )
 
-    async def update_llm(self, *, base_url: str | None = None, model: str | None = None) -> None:
-        """Atomically update LLM client and/or model under lock.
+    async def update_llm(
+        self, *, base_url: str | None = None, model: str | None = None, thinking: bool | None = None
+    ) -> None:
+        """Atomically update LLM client, model and/or thinking flag under lock.
 
         Prevents concurrent LLM calls from seeing inconsistent state
         when settings are hot-reloaded.
@@ -164,6 +167,9 @@ class NilesAgent:
                 self.llm = self._OpenAI(base_url=base_url, api_key="not-needed", timeout=self.llm_timeout)
             if model is not None:
                 self.model = model
+            if thinking is not None:
+                self.llm_thinking = thinking
+                logger.info("LLM thinking set to %s", thinking)
 
     async def _llm_create(self, **kwargs: Any) -> Any:
         """Call self.llm.chat.completions.create with retry on transient errors.
@@ -174,6 +180,11 @@ class NilesAgent:
         # Pin Ollama's context window explicitly (its OpenAI-compat default is
         # small, ~2048); merge into any caller-provided extra_body.
         extra_body = {**kwargs.pop("extra_body", {}), "options": {"num_ctx": self.llm_num_ctx}}
+        if not self.llm_thinking:
+            # Disable the model's chain-of-thought (e.g. qwen3's <think>) for speed and
+            # token savings. Standard OpenAI param, honored by Ollama's /v1 for reasoning
+            # models and ignored by non-reasoning ones (verified: llama3.1, mistral).
+            extra_body["reasoning_effort"] = "none"
         delays = (0.5, 2.0)
         for i, delay in enumerate((*delays, None)):
             try:

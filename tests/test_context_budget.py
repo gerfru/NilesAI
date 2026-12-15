@@ -79,6 +79,44 @@ class TestNumCtx:
         assert kwargs["extra_body"]["options"]["num_ctx"] == 4242
 
 
+class TestThinking:
+    def _agent(self, **overrides):
+        with (
+            patch("niles.agent.core.AsyncOpenAI"),
+            patch("niles.agent.core.load_system_prompt", return_value="sp"),
+        ):
+            agent = NilesAgent(
+                config=_settings(**overrides),
+                contacts=AsyncMock(),
+                whatsapp=AsyncMock(),
+                memory=AsyncMock(),
+                history=AsyncMock(),
+            )
+        agent.llm = Mock()
+        agent.llm.chat.completions.create = AsyncMock(return_value="ok")
+        return agent
+
+    async def test_thinking_off_injects_reasoning_effort_none(self):
+        agent = self._agent(llm_thinking=False)
+        await agent._llm_create(model="m", messages=[])
+        kwargs = agent.llm.chat.completions.create.call_args.kwargs
+        assert kwargs["extra_body"]["reasoning_effort"] == "none"
+
+    async def test_thinking_on_omits_reasoning_effort(self):
+        agent = self._agent(llm_thinking=True)
+        await agent._llm_create(model="m", messages=[])
+        kwargs = agent.llm.chat.completions.create.call_args.kwargs
+        assert "reasoning_effort" not in kwargs["extra_body"]
+
+    async def test_update_llm_toggles_thinking_live(self):
+        agent = self._agent(llm_thinking=False)
+        await agent.update_llm(thinking=True)
+        assert agent.llm_thinking is True
+        await agent._llm_create(model="m", messages=[])
+        kwargs = agent.llm.chat.completions.create.call_args.kwargs
+        assert "reasoning_effort" not in kwargs["extra_body"]
+
+
 class TestMcpTokenCap:
     async def test_large_result_truncated_to_token_cap(self):
         from niles.agent.tools.mcp import handle_mcp_tool

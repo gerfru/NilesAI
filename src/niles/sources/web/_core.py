@@ -360,6 +360,7 @@ def _safe_settings_dict(settings: "Settings") -> dict:
     return {
         "feature_whatsapp_send_others": getattr(settings, "feature_whatsapp_send_others", False),
         "feature_signal_send_others": getattr(settings, "feature_signal_send_others", False),
+        "llm_thinking": getattr(settings, "llm_thinking", False),
         "text_settings": text_settings,
         "general": {"timezone": settings.timezone, "log_level": settings.log_level},
         "infra": infra,

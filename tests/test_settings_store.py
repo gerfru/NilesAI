@@ -20,6 +20,7 @@ class TestEditableWhitelist:
         expected = {
             "llm_base_url",
             "llm_model",
+            "llm_thinking",
             "timezone",
             "log_level",
             "feature_whatsapp_send_others",
