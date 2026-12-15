@@ -121,6 +121,8 @@ async def update_setting(request: Request, key: str, value: str = Form(...)) -> 
                 await agent.update_llm(model=new_settings.llm_model)
             elif key == "llm_base_url":
                 await agent.update_llm(base_url=new_settings.llm_base_url)
+            elif key == "llm_thinking":
+                await agent.update_llm(thinking=new_settings.llm_thinking)
     except ValueError as e:
         return templates.TemplateResponse(
             request,

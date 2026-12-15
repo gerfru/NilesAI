@@ -22,7 +22,7 @@ class SettingsAction:
         if not hasattr(current_settings, key):
             raise ValueError(f"Unbekannte Einstellung: '{key}'")
         parsed: str | bool
-        if key.startswith("feature_"):
+        if key.startswith("feature_") or key == "llm_thinking":
             parsed = value.lower() in ("true", "1", "on")
         else:
             parsed = value
