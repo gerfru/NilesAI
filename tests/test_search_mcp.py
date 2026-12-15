@@ -182,6 +182,60 @@ class TestWebSearch:
         assert long_content not in result
 
     @pytest.mark.asyncio
+    async def test_published_date_surfaced_and_sorted_newest_first(self):
+        data = {
+            "query": "x",
+            "results": [
+                {"title": "Undated", "url": "u0", "content": "c"},
+                {"title": "Older", "url": "u1", "content": "c", "publishedDate": "2026-12-01T10:00:00"},
+                {"title": "Newer", "url": "u2", "content": "c", "publishedDate": "2026-12-12T10:00:00"},
+            ],
+        }
+        client = _mock_client(data)
+        with (
+            patch.dict(os.environ, _BASE_ENV, clear=True),
+            patch("niles.mcp.search.server.httpx.AsyncClient", return_value=client),
+        ):
+            result = await web_search(query="x")
+
+        # Dates are surfaced to the model (YYYY-MM-DD)
+        assert "Datum: 2026-12-12" in result
+        assert "Datum: 2026-12-01" in result
+        # Newest dated result ranks first, older next, undated last
+        assert result.index("Newer") < result.index("Older") < result.index("Undated")
+
+    @pytest.mark.asyncio
+    async def test_deduplicates_by_url(self):
+        data = {
+            "query": "x",
+            "results": [
+                {"title": "A", "url": "https://x.com/1", "content": "c"},
+                {"title": "A duplicate", "url": "https://x.com/1", "content": "c"},
+                {"title": "B", "url": "https://x.com/2", "content": "c"},
+            ],
+        }
+        client = _mock_client(data)
+        with (
+            patch.dict(os.environ, _BASE_ENV, clear=True),
+            patch("niles.mcp.search.server.httpx.AsyncClient", return_value=client),
+        ):
+            result = await web_search(query="x")
+
+        assert result.count("https://x.com/1") == 1
+        assert "https://x.com/2" in result
+
+    @pytest.mark.asyncio
+    async def test_no_date_marker_when_all_results_undated(self):
+        client = _mock_client(_SAMPLE_RESULTS)  # none carry publishedDate
+        with (
+            patch.dict(os.environ, _BASE_ENV, clear=True),
+            patch("niles.mcp.search.server.httpx.AsyncClient", return_value=client),
+        ):
+            result = await web_search(query="x")
+
+        assert "Aktualitaet nicht gesichert" in result
+
+    @pytest.mark.asyncio
     async def test_categories_passed(self):
         client = _mock_client(_SAMPLE_RESULTS)
 

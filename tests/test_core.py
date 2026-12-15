@@ -827,3 +827,40 @@ class TestProcessEvent:
         result = await agent.process_event(_event())
         assert "nicht abschließen" in result
         assert agent.llm.chat.completions.create.await_count == MAX_TOOL_ROUNDS
+
+
+class TestCollectSources:
+    def test_extracts_markdown_links_from_search(self):
+        from niles.agent.core import _collect_sources
+
+        sources: list[dict] = []
+        result = "1. [Title A](https://a.com)\n   snip\n\n2. [Title B](https://b.com)\n   snip"
+        _collect_sources("mcp__searxng__web_search", "{}", result, sources)
+        assert sources == [
+            {"title": "Title A", "url": "https://a.com"},
+            {"title": "Title B", "url": "https://b.com"},
+        ]
+
+    def test_dedupes_and_caps_at_five(self):
+        from niles.agent.core import _collect_sources
+
+        sources: list[dict] = []
+        result = "\n".join(f"[T{i}](https://x.com/{i})" for i in range(10))
+        result += "\n[dup](https://x.com/0)"  # duplicate URL
+        _collect_sources("mcp__searxng__web_search", "{}", result, sources)
+        assert len(sources) == 5
+        assert sources[0] == {"title": "T0", "url": "https://x.com/0"}
+
+    def test_fetch_uses_argument_url(self):
+        from niles.agent.core import _collect_sources
+
+        sources: list[dict] = []
+        _collect_sources("mcp__fetch__fetch_url", '{"url": "https://page.com"}', "body", sources)
+        assert sources == [{"title": "https://page.com", "url": "https://page.com"}]
+
+    def test_ignores_non_search_tools(self):
+        from niles.agent.core import _collect_sources
+
+        sources: list[dict] = []
+        _collect_sources("find_contact", "{}", "[x](https://y.com)", sources)
+        assert sources == []

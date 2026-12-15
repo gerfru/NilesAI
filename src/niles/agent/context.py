@@ -375,7 +375,14 @@ class ContextBuilder:
                     "Fetch-Tools (`mcp__fetch__fetch_url`) um die Anfrage "
                     "zu beantworten. Lokale Tools (find_contact, find_event, "
                     "list_tasks) nur verwenden, wenn die Anfrage eindeutig "
-                    "lokale Daten betrifft."
+                    "lokale Daten betrifft.\n"
+                    'Bei Fragen nach Aktuellem ("letztes", "aktuell", "neueste", '
+                    'Ergebnisse, News): setze `categories=["news"]` und einen '
+                    '`time_range` (z.B. "week"). Suchergebnisse enthalten teils ein '
+                    "Datum — bezeichne ein konkretes Datum/Ergebnis nur dann als "
+                    '"aktuell"/"letztes", wenn es durch ein Datum in den Treffern '
+                    "belegt ist; sonst weise darauf hin, dass du die Aktualitaet nicht "
+                    "sicher bestimmen kannst."
                 )
             else:
                 system_prompt += (
