@@ -94,7 +94,28 @@ async def web_search(
     if not results:
         return f"Keine Ergebnisse fuer '{query}' gefunden."
 
-    results = results[:result_count]
+    # Deduplicate by URL — SearXNG aggregates several engines and often returns
+    # the same page multiple times; drop entries without a usable URL.
+    seen_urls: set[str] = set()
+    deduped = []
+    for r in results:
+        url = (r.get("url") or "").strip()
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        deduped.append(r)
+    results = deduped
+
+    # Surface recency: results carrying a publishedDate come first (newest
+    # first), undated results keep their relevance order afterwards. Without
+    # this the model only sees dateless pages and cannot tell "latest" apart.
+    def _pub(r: dict) -> str:
+        p = r.get("publishedDate")
+        return p if isinstance(p, str) else ""
+
+    dated = sorted((r for r in results if _pub(r)), key=_pub, reverse=True)
+    undated = [r for r in results if not _pub(r)]
+    results = (dated + undated)[:result_count]
 
     lines = []
     for i, r in enumerate(results, 1):
@@ -103,6 +124,13 @@ async def web_search(
         content = r.get("content", "")
         if content and len(content) > 200:
             content = content[:200] + "..."
-        lines.append(f"{i}. [{title}]({url})\n   {content}")
+        published = _pub(r)
+        date_str = f" (Datum: {published[:10]})" if published else ""
+        lines.append(f"{i}. [{title}]({url}){date_str}\n   {content}")
 
-    return "\n\n".join(lines)
+    out = "\n\n".join(lines)
+    # Recency guard: if nothing carries a date, tell the model so it does not
+    # present an arbitrary hit as "the latest" without evidence.
+    if not any(_pub(r) for r in results):
+        out += "\n\n(Hinweis: Keine Treffer mit Veroeffentlichungsdatum — Aktualitaet nicht gesichert.)"
+    return out

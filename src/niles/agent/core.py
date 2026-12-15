@@ -4,6 +4,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
@@ -39,6 +40,36 @@ from .tools import TOOL_REGISTRY, ToolContext
 from .tools.mcp import handle_mcp_tool
 
 logger = logging.getLogger(__name__)
+
+# Tools whose results should contribute source citations (research mode only).
+_SEARCH_TOOL = "mcp__searxng__web_search"
+_FETCH_TOOL = "mcp__fetch__fetch_url"
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_MAX_SOURCES = 5
+
+
+def _collect_sources(name: str, arguments: str, result: str, sources: list[dict]) -> None:
+    """Extract source URLs from a search/fetch tool result into *sources*.
+
+    Deduplicates by URL and caps the list; preserves first-seen order so the
+    footer numbering is stable.
+    """
+
+    def _add(title: str, url: str) -> None:
+        url = url.strip()
+        if not url or len(sources) >= _MAX_SOURCES or any(s["url"] == url for s in sources):
+            return
+        sources.append({"title": (title or url).strip(), "url": url})
+
+    if name == _SEARCH_TOOL:
+        for m in _MD_LINK_RE.finditer(result):
+            _add(m.group(1), m.group(2))
+    elif name == _FETCH_TOOL:
+        try:
+            url = json.loads(arguments or "{}").get("url", "")
+        except ValueError, TypeError:
+            url = ""
+        _add(url, url)
 
 
 class NilesAgent:
@@ -205,15 +236,20 @@ class NilesAgent:
         chat_id: str,
         messages: list,
         history_content: str,
+        sources: list[dict] | None = None,
     ) -> str | None:
         """Execute a tool call, record metrics, and check for bypass signals.
 
         If the tool result contains ``choose_phone`` or ``confirm``, saves to
         history and returns the bypass text.  Otherwise appends the tool
-        result to *messages* and returns ``None``.
+        result to *messages* and returns ``None``.  When *sources* is given,
+        search/fetch result URLs are collected into it for citation.
         """
         name = tool_call.function.name
         result = await self._execute_tool_call(tool_call, chat_id)
+
+        if sources is not None:
+            _collect_sources(name, tool_call.function.arguments, str(result), sources)
 
         _success = result.get("error") is None if isinstance(result, dict) else True
         TOOL_CALLS.labels(tool_name=name, success=str(_success).lower()).inc()
@@ -272,6 +308,8 @@ class NilesAgent:
         _search_tool = "mcp__searxng__web_search"
         _tool_names = [t["function"]["name"] for t in all_tools]
         _force_search = _web_search and _search_tool in _tool_names
+        # Collect source URLs for citation (populated only in research mode).
+        _sources: list[dict] = []
 
         for _round in range(MAX_TOOL_ROUNDS):
             _tool_choice = self._tool_choice_for_round(_force_search, _round, all_tools, _search_tool)
@@ -323,7 +361,12 @@ class NilesAgent:
                     # Don't save or return — fall through to tool execution below
                 else:
                     async for item in self._finalize_text_response(
-                        chat_id, full_content, _buffering, _history_content, event
+                        chat_id,
+                        full_content,
+                        _buffering,
+                        _history_content,
+                        event,
+                        sources=_sources if _web_search else None,
                     ):
                         yield item
                     return
@@ -346,6 +389,7 @@ class NilesAgent:
                     chat_id,
                     messages,
                     _history_content,
+                    sources=_sources if _web_search else None,
                 )
                 if bypass is not None:
                     yield {"type": "chunk", "text": bypass}
@@ -442,9 +486,13 @@ class NilesAgent:
         buffering: bool,
         history_content: str,
         event: dict,
+        sources: list[dict] | None = None,
     ) -> AsyncIterator[dict]:
         """Emit the final text answer (flushing buffered content), persist the
-        user+assistant turn, and yield the terminating done event."""
+        user+assistant turn, and yield the terminating done event.
+
+        When *sources* holds collected search/fetch URLs, a numbered "Quellen"
+        footer is appended to the output (not persisted to history)."""
         if buffering and full_content:
             rejected_name = is_rejected_tool_call(full_content)
             if rejected_name:
@@ -464,6 +512,9 @@ class NilesAgent:
                 event.get("content", "")[:100],
             )
             yield {"type": "chunk", "text": "Entschuldigung, ich habe keine Antwort erhalten."}
+        if full_content and sources:
+            footer = "\n\nQuellen:\n" + "\n".join(f"[{i}] {s['title']} — {s['url']}" for i, s in enumerate(sources, 1))
+            yield {"type": "chunk", "text": footer}
         yield {"type": "done"}
 
     async def process_event(self, event: dict) -> str:
