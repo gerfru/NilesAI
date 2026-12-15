@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.17](https://github.com/gerfru/NilesAI/compare/niles-core-v0.2.16...niles-core-v0.2.17) (2026-12-15)
+
+
+### Bug Fixes
+
+* **mcp:** migrate NilesAI to MCP SDK 2.3 ([#253](https://github.com/gerfru/NilesAI/issues/253)) ([365692d](https://github.com/gerfru/NilesAI/commit/365692de5d0ca710ae15dfe8993c146188b57506))
+* **tracing:** upgrade Langfuse SDK to v5 ([#249](https://github.com/gerfru/NilesAI/issues/249)) ([65139c8](https://github.com/gerfru/NilesAI/commit/65139c884422785fd3133c0074381dcee09a98d0))
+
+
+### Miscellaneous
+
+* **deps:** update actions/setup-python digest to 6d4fd22 ([#251](https://github.com/gerfru/NilesAI/issues/251)) ([787b2f6](https://github.com/gerfru/NilesAI/commit/787b2f6280d512aff8733d87f11e9b8ceb460134))
+* **deps:** update actions/upload-artifact digest to cf430e0 ([#246](https://github.com/gerfru/NilesAI/issues/246)) ([467478d](https://github.com/gerfru/NilesAI/commit/467478d2d628ae5b942e9a880ae02d714eb5e281))
+* **deps:** update anchore/sbom-action action to v0.24.1 ([#232](https://github.com/gerfru/NilesAI/issues/232)) ([abf7983](https://github.com/gerfru/NilesAI/commit/abf79831150b630f1630efec36ff46785e9cd8f9))
+* **deps:** update anchore/sbom-action action to v0.24.2 ([#234](https://github.com/gerfru/NilesAI/issues/234)) ([ed3948c](https://github.com/gerfru/NilesAI/commit/ed3948c062d7ecb8ea25f4cb07def781582f2f3d))
+* **deps:** update anchore/sbom-action action to v0.24.3 ([#245](https://github.com/gerfru/NilesAI/issues/245)) ([b5b8831](https://github.com/gerfru/NilesAI/commit/b5b88318714da58e96a22e72917de1737344d12a))
+* **deps:** update anchore/sbom-action action to v0.24.4 ([#269](https://github.com/gerfru/NilesAI/issues/269)) ([0e1c35e](https://github.com/gerfru/NilesAI/commit/0e1c35ebd9a70a937429112ca0110fa282c5cc8d))
+* **deps:** update anthropics/claude-code-action digest to 8041f1d ([#243](https://github.com/gerfru/NilesAI/issues/243)) ([dc01758](https://github.com/gerfru/NilesAI/commit/dc017582da4193ea81b18ca93d7a8df7f1a0b02d))
+* **deps:** update anthropics/claude-code-action digest to bbf0250 ([#255](https://github.com/gerfru/NilesAI/issues/255)) ([f1170ed](https://github.com/gerfru/NilesAI/commit/f1170edef497122479dc7c2c64b7f7e016a98c52))
+* **deps:** update astral-sh/setup-uv action to v10.1.0 ([#239](https://github.com/gerfru/NilesAI/issues/239)) ([45b389b](https://github.com/gerfru/NilesAI/commit/45b389bdf32683ae5a48f54c6d0a0a2d07e70650))
+* **deps:** update astral-sh/setup-uv action to v10.2.0 ([#240](https://github.com/gerfru/NilesAI/issues/240)) ([c8f60ff](https://github.com/gerfru/NilesAI/commit/c8f60ffc0631eb6110d3edb9cbe08b67cb4069e9))
+* **deps:** update astral-sh/setup-uv action to v10.3.2 ([#247](https://github.com/gerfru/NilesAI/issues/247)) ([55b995b](https://github.com/gerfru/NilesAI/commit/55b995bd00d03b1f147051487959aff9ee9d45b8))
+* **deps:** update astral-sh/setup-uv action to v10.3.3 ([#256](https://github.com/gerfru/NilesAI/issues/256)) ([e5f8795](https://github.com/gerfru/NilesAI/commit/e5f8795275e426a0962034f6b0db08b46ba6b39c))
+* **deps:** update astral-sh/setup-uv action to v10.4.2 ([#268](https://github.com/gerfru/NilesAI/issues/268)) ([f280d03](https://github.com/gerfru/NilesAI/commit/f280d033d15e1f8654074fea99042709c8f8e693))
+* **deps:** update bbernhard/signal-cli-rest-api docker digest to 2636c9b ([#270](https://github.com/gerfru/NilesAI/issues/270)) ([8c9b709](https://github.com/gerfru/NilesAI/commit/8c9b709c6bd74bde70c41211da5f896da09b943c))
+* **deps:** update bbernhard/signal-cli-rest-api docker digest to 79b289b ([#257](https://github.com/gerfru/NilesAI/issues/257)) ([941fcc1](https://github.com/gerfru/NilesAI/commit/941fcc18dcc38a977a1146037809f37a9239ff63))
+* **deps:** update caddy:2.11-alpine docker digest to 003a978 ([#271](https://github.com/gerfru/NilesAI/issues/271)) ([6342bea](https://github.com/gerfru/NilesAI/commit/6342bea9178192b71219025701a99184ceadc5a1))
+* **deps:** update caddy:2.11-alpine docker digest to e70b164 ([#258](https://github.com/gerfru/NilesAI/issues/258)) ([26628f7](https://github.com/gerfru/NilesAI/commit/26628f798ee21e2e8547f6da72160fac9be805a4))
+* **deps:** update dependency filelock to v4 [security] ([#266](https://github.com/gerfru/NilesAI/issues/266)) ([fde9680](https://github.com/gerfru/NilesAI/commit/fde9680ad704baa7213d0468e7959c01435b694e))
+* **deps:** update dependency lxml-html-clean to v0.4.7 [security] ([#272](https://github.com/gerfru/NilesAI/issues/272)) ([dc5b377](https://github.com/gerfru/NilesAI/commit/dc5b377238c19362298a2d952287a594af2c62b0))
+* **deps:** update dependency mako to v1.4.2 [security] ([#264](https://github.com/gerfru/NilesAI/issues/264)) ([8b662fb](https://github.com/gerfru/NilesAI/commit/8b662fb044a9bbdcd5770169dfb348b151488b08))
+* **deps:** update dependency msgpack to v1.2.3 [security] ([#263](https://github.com/gerfru/NilesAI/issues/263)) ([81c0111](https://github.com/gerfru/NilesAI/commit/81c0111db6bea2d2087fdb810e15c5695caa0d70))
+* **deps:** update dependency opentelemetry-api to v1.45.2 [security] ([#267](https://github.com/gerfru/NilesAI/issues/267)) ([3aa5440](https://github.com/gerfru/NilesAI/commit/3aa5440214b367c9cac70ee58b1333bb8ce23d6d))
+* **deps:** update dependency pip to v26.2 [security] ([#265](https://github.com/gerfru/NilesAI/issues/265)) ([1500935](https://github.com/gerfru/NilesAI/commit/1500935ff78aff99ea9ce68c19dd6c72de0f74ba))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.15 ([#261](https://github.com/gerfru/NilesAI/issues/261)) ([9f1af89](https://github.com/gerfru/NilesAI/commit/9f1af895a274d276bd077591ca2def3d61026426))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.6 ([#242](https://github.com/gerfru/NilesAI/issues/242)) ([fbee088](https://github.com/gerfru/NilesAI/commit/fbee088f3b8f8070efc248351a4b6bb110fc5346))
+* **deps:** update googleapis/release-please-action digest to 551209b ([#273](https://github.com/gerfru/NilesAI/issues/273)) ([d9da74b](https://github.com/gerfru/NilesAI/commit/d9da74b95412742ab1a98343f7673e7764376e8b))
+* **deps:** update langfuse/langfuse docker tag to v4.98.0 ([#254](https://github.com/gerfru/NilesAI/issues/254)) ([280c704](https://github.com/gerfru/NilesAI/commit/280c70448f9ad1e6a14233d46a75661e7bd9a1b9))
+* **deps:** update langfuse/langfuse:4 docker digest to 7dcc141 ([#235](https://github.com/gerfru/NilesAI/issues/235)) ([c459de3](https://github.com/gerfru/NilesAI/commit/c459de37b588c9917bbfd78340b49a8f40ce8f30))
+* **deps:** update pgvector/pgvector:pg15 docker digest to 8816449 ([#259](https://github.com/gerfru/NilesAI/issues/259)) ([f095849](https://github.com/gerfru/NilesAI/commit/f0958493572bd86a0396579fb51eba1e2d765fd3))
+* **deps:** update pgvector/pgvector:pg15 docker digest to a947c45 ([#236](https://github.com/gerfru/NilesAI/issues/236)) ([c556b65](https://github.com/gerfru/NilesAI/commit/c556b659a3fd95d8a72d65f88ec50f99d5890f31))
+* **deps:** update prom/prometheus docker tag to v3.15.1 ([#244](https://github.com/gerfru/NilesAI/issues/244)) ([374bce4](https://github.com/gerfru/NilesAI/commit/374bce410b2d55ca30c8e6c9132eb2262e6f152c))
+* **deps:** update prom/prometheus docker tag to v3.17.0 ([#262](https://github.com/gerfru/NilesAI/issues/262)) ([dad27a0](https://github.com/gerfru/NilesAI/commit/dad27a0013c69fc8033131d5eb7dd748ec6760d6))
+* **deps:** update searxng/searxng docker digest to b36af79 ([#238](https://github.com/gerfru/NilesAI/issues/238)) ([edf78d2](https://github.com/gerfru/NilesAI/commit/edf78d29475fbede117b2040dc6ff66efc7ddc75))
+
 ## [0.2.16](https://github.com/gerfru/NilesAI/compare/niles-core-v0.2.15...niles-core-v0.2.16) (2026-08-18)
 
 
