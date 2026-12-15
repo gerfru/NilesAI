@@ -183,9 +183,19 @@ uv sync --frozen --extra dev
 # Run tests
 uv run pytest tests/ -v
 
+# Optional local routing benchmark (Ollama on 127.0.0.1:11434, qwen3:8b)
+uv run --frozen python -m tests.evals.routing /tmp/niles-routing.json
+
 # Run pre-commit hooks
 pre-commit run --all-files
 ```
+
+The routing benchmark compares automatic web search on/off for 30 synthetic
+questions, repeated three times each. It measures the first streamed decision
+with empty history, not answer quality. Tools are intercepted before execution;
+`passed` in a row lists calls reaching that mock. Only a complete report has
+`summary`. Targets: ≥81/90 correct per mode, ≥33/36 required searches,
+≤2/54 unnecessary searches, no private web attempts and no web dispatches when off.
 
 > **[Development Guide](docs/Development.md)** — testing, Docker workflow, conventions
 
