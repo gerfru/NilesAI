@@ -12,13 +12,13 @@ needed — only the LLM itself must be reachable.
 import json
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from niles.agent.core import NilesAgent
-from niles.config import Settings
+
+from .agent import make_eval_agent
 
 GOLDEN_DATASET = json.loads((Path(__file__).parent / "golden_dataset.json").read_text())
 
@@ -34,35 +34,6 @@ def _ollama_reachable() -> bool:
 
 
 OLLAMA_AVAILABLE = _ollama_reachable()
-
-
-def _make_eval_agent() -> NilesAgent:
-    """NilesAgent connected to real Ollama; no real DB or service connections."""
-    settings = Settings(
-        _env_file=None,
-        postgres_password="eval",  # pragma: allowlist secret
-        evolution_api_key="eval",  # pragma: allowlist secret
-        niles_api_key="eval",  # pragma: allowlist secret
-        credential_encryption_optional=True,
-        llm_base_url=_OLLAMA_URL,
-        vikunja_api_url="http://vikunja:3456/api/v1",
-    )
-    contacts = AsyncMock()
-    whatsapp = AsyncMock()
-    memory = AsyncMock()
-    memory.list_all = AsyncMock(return_value=[])
-    history = AsyncMock()
-    history.get_recent = AsyncMock(return_value=[])
-    history.add_message = AsyncMock()
-
-    agent = NilesAgent(
-        config=settings,
-        contacts=contacts,
-        whatsapp=whatsapp,
-        memory=memory,
-        history=history,
-    )
-    return agent
 
 
 async def _run_case(agent: NilesAgent, query: str) -> tuple[str, list[str]]:
@@ -110,7 +81,7 @@ class TestGoldenDataset:
 
     @pytest.fixture(autouse=True)
     def agent(self):
-        self._agent = _make_eval_agent()
+        self._agent = make_eval_agent(_OLLAMA_URL)
 
     async def test_whatsapp_send_contact(self):
         await self._assert_case(self._agent, next(c for c in GOLDEN_DATASET if c["id"] == "whatsapp-send-contact"))
