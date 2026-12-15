@@ -18,7 +18,8 @@ class Settings(BaseSettings):
 
     # Ollama (runs natively on the host for full GPU performance)
     llm_base_url: str = "http://host.docker.internal:11434/v1"
-    llm_model: str = "llama3.1:8b"
+    llm_model: str = "qwen3:8b"
+    llm_thinking: bool = False  # enable model chain-of-thought (e.g. qwen3 <think>); off is faster
     llm_temperature_tools: float = 0.35  # temperature when tools are available
     llm_temperature_chat: float = 0.3  # temperature for pure chat (no tools)
     llm_max_tokens: int = 4096  # max completion tokens per LLM call
