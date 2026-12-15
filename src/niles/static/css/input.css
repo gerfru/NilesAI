@@ -2,31 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Search toggle (aria-pressed driven) */
+/* Notion toggle (aria-pressed driven) — active = solid colour + white icon */
 @layer components {
-    [data-search-toggle][aria-pressed="true"] {
-        @apply text-blue-500 bg-blue-100;
-    }
-    [data-search-toggle][aria-pressed="true"]:hover {
-        @apply text-blue-600 bg-blue-200;
-    }
-    .dark [data-search-toggle][aria-pressed="true"] {
-        @apply text-blue-400 bg-blue-900/40;
-    }
-    .dark [data-search-toggle][aria-pressed="true"]:hover {
-        @apply text-blue-300 bg-blue-800/40;
-    }
-    [data-notion-toggle][aria-pressed="true"] {
-        @apply text-purple-500 bg-purple-100;
-    }
-    [data-notion-toggle][aria-pressed="true"]:hover {
-        @apply text-purple-600 bg-purple-200;
-    }
+    [data-notion-toggle][aria-pressed="true"],
     .dark [data-notion-toggle][aria-pressed="true"] {
-        @apply text-purple-400 bg-purple-900/40;
+        @apply text-white bg-purple-500;
     }
+    [data-notion-toggle][aria-pressed="true"]:hover,
     .dark [data-notion-toggle][aria-pressed="true"]:hover {
-        @apply text-purple-300 bg-purple-800/40;
+        @apply text-white bg-purple-600;
     }
 }
 

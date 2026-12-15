@@ -60,6 +60,7 @@ knowledge base. All processed by a local LLM. No cloud. No subscription. No data
 - Local LLM agent with tool-call loop (Ollama, llama3.1:8b default, max 5 rounds)
 - Notion RAG knowledge base: sync, chunk, embed, pgvector search (nomic-embed-text-v2-moe)
 - Web search (SearXNG meta search) + web page extraction (trafilatura, SSRF-protected)
+  - When enabled globally, the chat magnifier lets the model search as needed (default) or blocks both search and page fetching. The browser remembers this choice across reloads.
 - Persistent key-value memory injected into every conversation
 
 ### Productivity

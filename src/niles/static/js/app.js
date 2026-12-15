@@ -123,18 +123,9 @@ function createAssistantBubble() {
     return div;
 }
 
-/* --- Web Search toggle --- */
-
-function _getSearchParam(form) {
-    var el = form.querySelector("[name='web_search']");
-    return el ? "&web_search=" + el.value : "";
-}
-
-/* --- Notion search toggle --- */
-
-function _getNotionParam(form) {
-    var el = form.querySelector("[name='notion_search']");
-    return el ? "&notion_search=" + el.value : "";
+function _getToggleParam(form, name) {
+    var el = form.elements.namedItem(name);
+    return el ? "&" + name + "=" + el.value : "";
 }
 
 /* --- Chat streaming (SSE) --- */
@@ -179,7 +170,8 @@ async function handleChatSubmit(form) {
                 "Content-Type": "application/x-www-form-urlencoded",
                 "X-CSRF-Token": getCookie("niles_csrf"),
             },
-            body: "message=" + encodeURIComponent(message) + _getSearchParam(form) + _getNotionParam(form),
+            body: "message=" + encodeURIComponent(message)
+                + _getToggleParam(form, "web_search") + _getToggleParam(form, "notion_search"),
             signal: chatAbortController.signal,
         });
 
@@ -277,23 +269,37 @@ document.addEventListener("DOMContentLoaded", function() {
     }
 });
 
-/* Toggle buttons: direct listeners (aria-pressed + inline style for immediate feedback). */
-var TOGGLE_COLORS = {
-    "web_search":    {on: "#3b82f6", bg: "#dbeafe"},
-    "notion_search": {on: "#a855f7", bg: "#f3e8ff"}
-};
+/* Toggle buttons: event-delegated (robust to DOM timing), CSS-driven active
+   state (via aria-pressed), and sticky across reloads via localStorage. */
+var TOGGLE_ON_COLOR = { "notion_search": "#9333ea" };
+function _applyToggle(btn, hiddenName, on) {
+    btn.setAttribute("aria-pressed", String(on));
+    /* Inline styles guarantee the active look wins over Tailwind utility
+       classes (which otherwise override a @layer components rule). */
+    btn.style.backgroundColor = on ? (TOGGLE_ON_COLOR[hiddenName] || "#2563eb") : "";
+    btn.style.color = on ? "#ffffff" : "";
+    var form = btn.closest("form");
+    var hidden = form && form.querySelector("[name='" + hiddenName + "']");
+    if (hidden) hidden.value = on ? "true" : "false";
+}
 function initToggle(selector, hiddenName) {
+    /* Restore sticky state on load. */
     var btn = document.querySelector(selector);
-    if (!btn) return;
-    var colors = TOGGLE_COLORS[hiddenName] || {on: "#3b82f6", bg: "#dbeafe"};
-    btn.addEventListener("click", function(e) {
+    if (btn) {
+        var saved = null;
+        try { saved = localStorage.getItem("toggle:" + hiddenName); }
+        catch (e) { console.warn("Schalterstatus konnte nicht geladen werden.", e); }
+        _applyToggle(btn, hiddenName, saved === null ? btn.getAttribute("aria-pressed") === "true" : saved === "1");
+    }
+    /* Delegated click handler — works no matter when the button renders. */
+    document.body.addEventListener("click", function(e) {
+        var b = e.target.closest(selector);
+        if (!b) return;
         e.preventDefault();
-        var next = btn.getAttribute("aria-pressed") !== "true";
-        btn.setAttribute("aria-pressed", String(next));
-        btn.style.color = next ? colors.on : "";
-        btn.style.backgroundColor = next ? colors.bg : "";
-        var hidden = btn.closest("form").querySelector("[name='" + hiddenName + "']");
-        if (hidden) hidden.value = next ? "true" : "false";
+        var on = b.getAttribute("aria-pressed") !== "true";
+        _applyToggle(b, hiddenName, on);
+        try { localStorage.setItem("toggle:" + hiddenName, on ? "1" : "0"); }
+        catch (e) { console.warn("Schalterstatus konnte nicht gespeichert werden.", e); }
     });
 }
 initToggle("[data-search-toggle]", "web_search");

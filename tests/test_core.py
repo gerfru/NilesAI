@@ -600,8 +600,32 @@ class TestTextToolCallStreamIntegration:
         assert any("Recherche-Modus" in t for t in chunk_texts)
         assert events[-1] == {"type": "done"}
 
-    async def test_stream_forces_search_tool_in_recherche_mode(self):
-        """When web_search=True and search tool available, tool_choice forces it."""
+    async def test_stream_blocks_disabled_web_tools_even_if_requested_by_model(self):
+        agent = _make_agent()
+        names = ["mcp__searxng__web_search", "mcp__fetch__fetch_url"]
+        agent._ctx.mcp = Mock()
+        agent._ctx.mcp.get_openai_tools.return_value = [
+            {"type": "function", "function": {"name": name}} for name in [*names, "mcp__local__lookup"]
+        ]
+        agent._execute_tool_call = AsyncMock()
+        calls = [_make_tool_call_delta(i, tc_id=f"call_{i}", name=name, arguments="{}") for i, name in enumerate(names)]
+        create = AsyncMock(
+            side_effect=[
+                _aiter([_make_delta(tool_calls=calls), _make_delta(finish_reason="tool_calls")]),
+                _aiter([_make_delta(content="OK"), _make_delta(finish_reason="stop")]),
+            ]
+        )
+        agent.llm = AsyncMock()
+        agent.llm.chat.completions.create = create
+        event = {"type": "web", "from": "test-chat", "content": "Graz", "metadata": {"web_search": False}}
+        await _collect(agent.process_event_stream(event))
+        offered = {t["function"]["name"] for t in create.call_args_list[0].kwargs["tools"]}
+        assert offered.isdisjoint(names)
+        assert "mcp__local__lookup" in offered
+        agent._execute_tool_call.assert_not_awaited()
+
+    async def test_stream_exposes_search_tool_and_lets_model_decide(self):
+        """Enabled search is optional, never forced."""
         agent = _make_agent()
 
         # Simulate MCP with searxng tool (get_openai_tools is sync)
@@ -620,7 +644,7 @@ class TestTextToolCallStreamIntegration:
         mcp_mock.call_tool = AsyncMock(return_value="Graz ist eine Stadt in der Steiermark.")
         agent._ctx.mcp = mcp_mock
 
-        # First call: LLM forced to call search tool (returns tool_calls)
+        # First call: the model chooses to search.
         first_tc_delta = _make_tool_call_delta(
             0,
             tc_id="call_1",
@@ -648,15 +672,12 @@ class TestTextToolCallStreamIntegration:
         }
         await _collect(agent.process_event_stream(event))
 
-        # First call should use forced tool_choice
         first_call = create_mock.call_args_list[0]
-        assert first_call.kwargs["tool_choice"] == {
-            "type": "function",
-            "function": {"name": "mcp__searxng__web_search"},
-        }
-        # Second call should use "auto"
-        second_call = create_mock.call_args_list[1]
-        assert second_call.kwargs["tool_choice"] == "auto"
+        tool_names = [t["function"]["name"] for t in first_call.kwargs["tools"]]
+        assert "mcp__searxng__web_search" in tool_names
+        # Model decides — tool_choice is "auto" on every round, never forced.
+        assert first_call.kwargs["tool_choice"] == "auto"
+        assert create_mock.call_args_list[1].kwargs["tool_choice"] == "auto"
 
 
 class TestFindEventGuard:

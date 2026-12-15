@@ -28,7 +28,7 @@ from ..sync.manager import CalendarSourceManager
 from ..user_store import UserStore
 from ..vikunja_store import VikunjaCredentialStore
 from ..whatsapp_store import WhatsAppSessionStore
-from .context import ContextBuilder
+from .context import WEB_TOOL_PREFIXES, ContextBuilder
 from .prompts import load_system_prompt
 from .text_tool_parser import (
     is_rejected_tool_call,
@@ -41,7 +41,7 @@ from .tools.mcp import handle_mcp_tool
 
 logger = logging.getLogger(__name__)
 
-# Tools whose results should contribute source citations (research mode only).
+# Tools whose results contribute source citations.
 _SEARCH_TOOL = "mcp__searxng__web_search"
 _FETCH_TOOL = "mcp__fetch__fetch_url"
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
@@ -247,6 +247,7 @@ class NilesAgent:
         chat_id: str,
         messages: list,
         history_content: str,
+        all_tools: list,
         sources: list[dict] | None = None,
     ) -> str | None:
         """Execute a tool call, record metrics, and check for bypass signals.
@@ -257,12 +258,16 @@ class NilesAgent:
         search/fetch result URLs are collected into it for citation.
         """
         name = tool_call.function.name
-        result = await self._execute_tool_call(tool_call, chat_id)
-
-        if sources is not None:
-            _collect_sources(name, tool_call.function.arguments, str(result), sources)
+        if name.startswith(WEB_TOOL_PREFIXES) and not any(t["function"]["name"] == name for t in all_tools):
+            logger.info("Blocked unavailable web tool: %s", name)
+            result = {"error": "Websuche oder Seitenabruf nicht verfügbar."}
+        else:
+            result = await self._execute_tool_call(tool_call, chat_id)
 
         _success = result.get("error") is None if isinstance(result, dict) else True
+        if sources is not None and _success:
+            _collect_sources(name, tool_call.function.arguments, str(result), sources)
+
         TOOL_CALLS.labels(tool_name=name, success=str(_success).lower()).inc()
         # Redact: tool results may contain PII (message text, phone numbers, names).
         if isinstance(result, dict):
@@ -314,24 +319,17 @@ class NilesAgent:
         chat_id, messages, all_tools = await self._prepare_messages(event)
         _temperature = self.llm_temperature_chat if not all_tools else self.llm_temperature_tools
 
-        # Force search tool on first round when Recherche-Modus is active
-        _web_search = event.get("metadata", {}).get("web_search", False)
-        _search_tool = "mcp__searxng__web_search"
-        _tool_names = [t["function"]["name"] for t in all_tools]
-        _force_search = _web_search and _search_tool in _tool_names
-        # Collect source URLs for citation (populated only in research mode).
+        # Source URLs for citation — collected whenever the model uses search/fetch.
         _sources: list[dict] = []
 
         for _round in range(MAX_TOOL_ROUNDS):
-            _tool_choice = self._tool_choice_for_round(_force_search, _round, all_tools, _search_tool)
-
             try:
                 _llm_start = time.monotonic()
                 stream = await self._llm_create(
                     model=self.model,
                     messages=messages,
                     tools=all_tools or None,
-                    tool_choice=_tool_choice,
+                    tool_choice="auto" if all_tools else None,
                     temperature=_temperature,
                     max_tokens=self.llm_max_tokens,
                     stream=True,
@@ -377,7 +375,7 @@ class NilesAgent:
                         _buffering,
                         _history_content,
                         event,
-                        sources=_sources if _web_search else None,
+                        sources=_sources,
                     ):
                         yield item
                     return
@@ -400,7 +398,8 @@ class NilesAgent:
                     chat_id,
                     messages,
                     _history_content,
-                    sources=_sources if _web_search else None,
+                    all_tools,
+                    sources=_sources,
                 )
                 if bypass is not None:
                     yield {"type": "chunk", "text": bypass}
@@ -413,13 +412,6 @@ class NilesAgent:
             }
 
         yield {"type": "done"}
-
-    @staticmethod
-    def _tool_choice_for_round(force_search: bool, round_idx: int, all_tools: list, search_tool: str) -> object:
-        """Tool-choice for a round: force the search tool on round 0 in Recherche-Modus."""
-        if force_search and round_idx == 0:
-            return {"type": "function", "function": {"name": search_tool}}
-        return "auto" if all_tools else None
 
     @staticmethod
     def _accumulate_tool_call_delta(tool_calls_by_idx: dict[int, dict], tc_delta: Any) -> None:
@@ -550,22 +542,15 @@ class NilesAgent:
         chat_id, messages, all_tools = await self._prepare_messages(event)
         _temperature = self.llm_temperature_chat if not all_tools else self.llm_temperature_tools
 
-        # Force search tool on first round when Recherche-Modus is active
-        _web_search = event.get("metadata", {}).get("web_search", False)
-        _search_tool = "mcp__searxng__web_search"
-        _force_search = _web_search and any(t["function"]["name"] == _search_tool for t in all_tools)
-
         # Tool-call loop: LLM may request multiple rounds of tool calls
         for _round in range(MAX_TOOL_ROUNDS):
-            _tool_choice = self._tool_choice_for_round(_force_search, _round, all_tools, _search_tool)
-
             try:
                 _llm_start = time.monotonic()
                 response = await self._llm_create(
                     model=self.model,
                     messages=messages,
                     tools=all_tools or None,
-                    tool_choice=_tool_choice,
+                    tool_choice="auto" if all_tools else None,
                     temperature=_temperature,
                     max_tokens=self.llm_max_tokens,
                 )
@@ -604,6 +589,7 @@ class NilesAgent:
                     chat_id,
                     messages,
                     _history_content,
+                    all_tools,
                 )
                 if bypass is not None:
                     return bypass
@@ -637,7 +623,7 @@ class NilesAgent:
             id=tc_dict["id"],
             function=SimpleNamespace(name=tc_dict["name"], arguments=tc_dict["arguments"]),
         )
-        bypass = await self._execute_and_check(tc, chat_id, messages, history_content)
+        bypass = await self._execute_and_check(tc, chat_id, messages, history_content, all_tools)
         if bypass is not None:
             return ("bypass", bypass)
         return ("continue", None)

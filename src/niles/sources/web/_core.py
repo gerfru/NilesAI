@@ -37,13 +37,21 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 
 
 def _asset_hash() -> str:
-    """Content hash of style.css for cache-busting query param."""
-    css = _STATIC_DIR / "css" / "style.css"
-    if css.exists():
-        import hashlib
+    """Content hash of the versioned static assets for the cache-busting param.
 
-        return hashlib.sha256(css.read_bytes()).hexdigest()[:8]
-    return "0"
+    Covers both style.css and app.js (the ``?v=`` param applies to both), so a
+    JS-only change also invalidates the browser cache.
+    """
+    import hashlib
+
+    h = hashlib.sha256()
+    found = False
+    for rel in ("css/style.css", "js/app.js"):
+        path = _STATIC_DIR / rel
+        if path.exists():
+            h.update(path.read_bytes())
+            found = True
+    return h.hexdigest()[:8] if found else "0"
 
 
 _ASSET_VERSION = _asset_hash()
