@@ -190,7 +190,7 @@ async def chat_history(
 
 
 @router.post("/api/chat", response_class=HTMLResponse)
-async def chat_send(request: Request, message: str = Form(...)) -> Response:
+async def chat_send(request: Request, message: str = Form(...), web_search: bool = Form(default=True)) -> Response:
     """Process a chat message, return HTML fragment with user + assistant bubbles."""
     user, error = await _require_auth_and_csrf(request)
     if error:
@@ -209,7 +209,7 @@ async def chat_send(request: Request, message: str = Form(...)) -> Response:
         "type": "web",
         "from": chat_id,
         "content": message,
-        "metadata": {},
+        "metadata": {"web_search": request.app.state.settings.feature_search and web_search},
     }
 
     try:
@@ -280,7 +280,7 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
 async def chat_stream(
     request: Request,
     message: str = Form(...),
-    web_search: bool = Form(default=False),
+    web_search: bool = Form(default=True),
     notion_search: bool = Form(default=False),
 ) -> Response:
     """Process a chat message via SSE streaming.
@@ -297,10 +297,8 @@ async def chat_stream(
     if len(message) > 2000:
         return Response(status_code=400, content="Nachricht zu lang (max. 2000 Zeichen).")
 
-    # Server-side guard: ignore client flags when features are globally disabled
+    # Server-side guard: ignore client flags when features are globally disabled.
     settings = request.app.state.settings
-    if not settings.feature_search:
-        web_search = False
     if not settings.feature_notion:
         notion_search = False
 
@@ -319,7 +317,7 @@ async def chat_stream(
         "from": chat_id,
         "content": enriched_message,
         "metadata": {
-            "web_search": web_search,
+            "web_search": settings.feature_search and web_search,
             "notion_search": notion_search,
             "original_message": message,
         },

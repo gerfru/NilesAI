@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+WEB_TOOL_PREFIXES = ("mcp__searxng__", "mcp__fetch__")
+
 
 class ContextBuilder:
     """Builds message context and resolves per-user resources.
@@ -361,37 +363,33 @@ class ContextBuilder:
             calendar_sources=source_names,
         )
 
-        # Append recherche-mode instruction only when MCP search tools exist
-        web_search = event.get("metadata", {}).get("web_search", False)
-        _has_search_mcp = self.mcp and any(
-            t["function"]["name"].startswith("mcp__searxng__") for t in self.mcp.get_openai_tools()
-        )
-        if _has_search_mcp:
-            if web_search:
-                system_prompt += (
-                    "\n\n## Recherche-Modus AKTIV\n"
-                    "Der Benutzer hat den Recherche-Modus aktiviert. "
-                    "Priorisiere die Web-Suche (`mcp__searxng__web_search`) und "
-                    "Fetch-Tools (`mcp__fetch__fetch_url`) um die Anfrage "
-                    "zu beantworten. Lokale Tools (find_contact, find_event, "
-                    "list_tasks) nur verwenden, wenn die Anfrage eindeutig "
-                    "lokale Daten betrifft.\n"
-                    'Bei Fragen nach Aktuellem ("letztes", "aktuell", "neueste", '
-                    'Ergebnisse, News): setze `categories=["news"]` und einen '
-                    '`time_range` (z.B. "week"). Suchergebnisse enthalten teils ein '
-                    "Datum — bezeichne ein konkretes Datum/Ergebnis nur dann als "
-                    '"aktuell"/"letztes", wenn es durch ein Datum in den Treffern '
-                    "belegt ist; sonst weise darauf hin, dass du die Aktualitaet nicht "
-                    "sicher bestimmen kannst."
-                )
-            else:
-                system_prompt += (
-                    "\n\n## Recherche-Modus NICHT aktiv\n"
-                    "Nutze lokale Tools: find_contact, find_event, "
-                    "list_tasks, send_whatsapp, remember, recall, "
-                    "Wetter-Tools etc. Führe keine Web-Suche durch — die "
-                    "Such-Tools stehen nicht zur Verfügung."
-                )
+        mcp_tools = self.mcp.get_openai_tools() if self.mcp else []
+        if not event.get("metadata", {}).get("web_search", True):
+            mcp_tools = [t for t in mcp_tools if not t["function"]["name"].startswith(WEB_TOOL_PREFIXES)]
+            system_prompt += (
+                "\n\nWebsuche und Webseitenabruf sind deaktiviert. Bei Fragen zu aktuellen "
+                "öffentlichen Informationen (z. B. Schlagzeilen, Veranstaltungen, Preisen oder "
+                "Softwareversionen) rufe kein Ersatztool auf. Erkläre, dass du die Aktualität "
+                "ohne Websuche nicht prüfen kannst. Persönliche Anfragen und Wetterfragen "
+                "beantwortest du weiterhin mit dem passenden Spezialtool."
+            )
+        elif any(t["function"]["name"].startswith("mcp__searxng__") for t in mcp_tools):
+            system_prompt += (
+                "\n\n## Websuche\n"
+                "Du kannst das Web durchsuchen (`mcp__searxng__web_search`) und Seiten "
+                "abrufen (`mcp__fetch__fetch_url`). Prüfe aktuelle Preise und die neueste "
+                "oder aktuell stabile Softwareversion immer zuerst per Websuche. "
+                "Nutze die Suche fuer Fragen zu öffentlichen Ereignissen, Ergebnissen, News oder Fakten, "
+                "die du nicht sicher weisst — behaupte nie aktuelle Fakten aus dem "
+                "Gedaechtnis. Fuer lokale Daten (Kontakte, Termine, Aufgaben) nutze die "
+                "lokalen Tools; fuer reine Konversation kein Tool.\n"
+                'Bei Nachrichten und aktuellen Sportergebnissen setze `categories=["news"]` '
+                'und ggf. `time_range` (z.B. "week"). Für Preise und Versionen bevorzuge '
+                'offizielle Quellen mit `categories=["general"]`. '
+                'Bezeichne ein konkretes Datum/Ergebnis nur dann als "aktuell"/"letztes", '
+                "wenn es durch ein Datum in den Treffern belegt ist; sonst weise darauf hin, "
+                "dass du die Aktualitaet nicht sicher bestimmen kannst."
+            )
 
         all_tools = list(tools)
         # Remove task tools when Vikunja is not configured
@@ -406,11 +404,6 @@ class ContextBuilder:
         if not self.config.feature_notion or not getattr(self, "notion_retriever", None):
             all_tools = [t for t in all_tools if t["function"]["name"] != "search_notion"]
         if self.mcp:
-            mcp_tools = self.mcp.get_openai_tools()
-            # Only include search/fetch MCP tools when web_search is active
-            if not web_search:
-                _search_prefixes = ("mcp__searxng__", "mcp__fetch__")
-                mcp_tools = [t for t in mcp_tools if not t["function"]["name"].startswith(_search_prefixes)]
             all_tools.extend(mcp_tools)
             if mcp_tools and logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
