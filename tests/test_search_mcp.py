@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from niles.mcp.search.server import _get_config, web_search
+from niles.mcp.search.server import _get_config, _rerank, web_search
 
 # --- Sample API response ---
 
@@ -38,7 +38,7 @@ _SAMPLE_RESULTS = {
     ],
 }
 
-_BASE_ENV = {"SEARXNG_URL": "http://searxng:8080"}
+_BASE_ENV = {"SEARXNG_URL": "http://searxng:8080", "SEARXNG_RERANK_MODEL": ""}
 
 
 def _mock_client(api_response: dict) -> AsyncMock:
@@ -203,6 +203,42 @@ class TestWebSearch:
         assert "Datum: 2026-12-01" in result
         # Newest dated result ranks first, older next, undated last
         assert result.index("Newer") < result.index("Older") < result.index("Undated")
+        assert "(Kein Datum)" in result
+
+    @pytest.mark.asyncio
+    async def test_rerank_failure_falls_back_to_date_ordering(self):
+        data = {
+            "query": "x",
+            "results": [
+                {"title": "Undated", "url": "u0", "content": "c"},
+                {
+                    "title": "Older",
+                    "url": "u1",
+                    "content": "c",
+                    "publishedDate": "2026-12-01T10:00:00",
+                },
+                {
+                    "title": "Newer",
+                    "url": "u2",
+                    "content": "c",
+                    "publishedDate": "2026-12-12T10:00:00",
+                },
+            ],
+        }
+        client = _mock_client(data)
+
+        with (
+            patch.dict(
+                os.environ,
+                {**_BASE_ENV, "SEARXNG_RERANK_MODEL": "nomic-embed-text"},
+                clear=True,
+            ),
+            patch("niles.mcp.search.server.httpx.AsyncClient", return_value=client),
+            patch("niles.mcp.search.server._rerank", new_callable=AsyncMock, return_value=None),
+        ):
+            result = await web_search(query="x")
+
+        assert result.index("Newer") < result.index("Older") < result.index("Undated")
 
     @pytest.mark.asyncio
     async def test_deduplicates_by_url(self):
@@ -248,6 +284,50 @@ class TestWebSearch:
         call_args = client.get.call_args
         params = call_args.kwargs.get("params") or call_args[1].get("params", {})
         assert params["categories"] == "news,general"
+
+    @pytest.mark.asyncio
+    async def test_recency_query_defaults_to_news_category(self):
+        client = _mock_client(_SAMPLE_RESULTS)
+
+        with (
+            patch.dict(os.environ, _BASE_ENV, clear=True),
+            patch("niles.mcp.search.server.httpx.AsyncClient", return_value=client),
+        ):
+            await web_search(query="Sturm Graz Ergebnis")
+
+        params = client.get.call_args.kwargs["params"]
+        assert params["categories"] == "news"
+
+    @pytest.mark.asyncio
+    async def test_rerank_sorts_by_cosine_similarity(self):
+        results = [
+            {"title": "low", "content": ""},
+            {"title": "high", "content": ""},
+        ]
+        embedder = AsyncMock()
+        embedder.embed.return_value = [1.0, 0.0]
+        embedder.embed_batch.return_value = [[0.0, 1.0], [1.0, 0.0]]
+        embedder.close = AsyncMock()
+
+        with patch("niles.mcp.search.server.OllamaEmbedder", return_value=embedder):
+            ranked = await _rerank("query", results, "model", "http://ollama")
+
+        assert ranked == [results[1], results[0]]
+        embedder.embed.assert_awaited_once_with("query", prefix="search_query: ")
+        embedder.embed_batch.assert_awaited_once_with(["low", "high"], prefix="search_document: ")
+        embedder.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_rerank_returns_none_when_embedding_fails(self):
+        embedder = AsyncMock()
+        embedder.embed.return_value = None
+        embedder.close = AsyncMock()
+
+        with patch("niles.mcp.search.server.OllamaEmbedder", return_value=embedder):
+            ranked = await _rerank("query", [{"title": "result"}], "model", "http://ollama")
+
+        assert ranked is None
+        embedder.close.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_time_range_passed(self):

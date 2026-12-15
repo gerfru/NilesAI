@@ -8,20 +8,104 @@ Configuration via environment variables:
   SEARXNG_URL            SearXNG base URL (required, e.g. "http://searxng:8080")
   SEARXNG_RESULT_COUNT   Default max results (default: 10)
   SEARXNG_LANGUAGE       Default language code (default: "de")
+  SEARXNG_RERANK_MODEL   Ollama embedding model; empty disables reranking
+  SEARXNG_RERANK_URL     Ollama base URL (default: host.docker.internal:11434)
+  SEARXNG_BLOCK_DOMAINS  Optional comma-separated host blocklist
 """
 
+import logging
 import os
+from urllib.parse import urlsplit
 
 import httpx
 from mcp.server import MCPServer
 
 from niles.http_retry import retry_http
+from niles.sync.ollama_embedder import OllamaEmbedder
 
+logger = logging.getLogger(__name__)
 mcp = MCPServer("search")
 
 _DEFAULT_RESULT_COUNT = 10
 _DEFAULT_LANGUAGE = "de"
 _TIMEOUT = 10
+
+# Query keywords that signal a recency-sensitive request → prefer the news category.
+_RECENCY_KEYWORDS = (
+    "letzte",
+    "letztes",
+    "letzten",
+    "aktuell",
+    "neueste",
+    "neuste",
+    "heute",
+    "gestern",
+    "ergebnis",
+    "spielstand",
+    "news",
+    "latest",
+    "recent",
+    "today",
+    "score",
+    "result",
+)
+# Reranking (relevance ordering via embeddings). Enabled when a model is set.
+_DEFAULT_RERANK_MODEL = "nomic-embed-text"
+_DEFAULT_OLLAMA_URL = "http://host.docker.internal:11434"
+
+
+def _get_blocked_domains() -> set[str]:
+    """Optional host blocklist (env SEARXNG_BLOCK_DOMAINS, comma-separated; default empty)."""
+    return {
+        d.strip().lower().removeprefix("www.")
+        for d in os.environ.get("SEARXNG_BLOCK_DOMAINS", "").split(",")
+        if d.strip()
+    }
+
+
+def _is_blocked(r: dict, domains: set[str]) -> bool:
+    """True if a result's host is in the blocklist."""
+    if not domains:
+        return False
+    try:
+        host = urlsplit(r.get("url") or "").hostname
+    except ValueError:
+        return False
+    host = host.lower().removeprefix("www.") if host else ""
+    return bool(host) and any(host == d or host.endswith("." + d) for d in domains)
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    """Cosine similarity of two vectors (0.0 if either is degenerate)."""
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    return dot / (na * nb) if na and nb else 0.0
+
+
+async def _rerank(query: str, results: list[dict], model: str, ollama_url: str) -> list[dict] | None:
+    """Reorder *results* by cosine similarity to *query* (nomic task prefixes).
+
+    Returns the reranked list, or None if embedding failed so the caller can
+    fall back to the date-based ordering. Query + all documents are embedded in
+    two batched calls.
+    """
+    embedder = OllamaEmbedder(ollama_url, model=model)
+    try:
+        q_vec = await embedder.embed(query, prefix="search_query: ")
+        if q_vec is None:
+            return None
+        docs = [f"{r.get('title', '')} {r.get('content', '')}".strip() for r in results]
+        doc_vecs = await embedder.embed_batch(docs, prefix="search_document: ")
+        if doc_vecs is None or len(doc_vecs) != len(results):
+            return None
+        ranked = sorted(zip(results, doc_vecs), key=lambda rv: _cosine(q_vec, rv[1]), reverse=True)
+        return [r for r, _ in ranked]
+    except httpx.HTTPError, OSError, ValueError, TypeError, AttributeError, KeyError, IndexError:
+        logger.exception("Search result reranking failed; using date-based ordering")
+        return None
+    finally:
+        await embedder.close()
 
 
 def _get_config() -> tuple[str, int, str]:
@@ -55,10 +139,12 @@ async def web_search(
     language: str | None = None,
     time_range: str | None = None,
 ) -> str:
-    """Web-Suche ueber SearXNG Meta-Suchmaschine.
+    """Durchsucht das Web ueber SearXNG (mehrere Suchmaschinen gleichzeitig).
 
-    Durchsucht mehrere Suchmaschinen gleichzeitig und liefert
-    aggregierte Ergebnisse mit Titel, URL und Kurzbeschreibung.
+    Rufe dies auf fuer Fragen zu aktuellen Ereignissen, Ergebnissen, News,
+    Personen, Preisen oder jedem Fakt, den du nicht sicher weisst oder der nach
+    deinem Wissensstand liegen koennte. Behaupte keine aktuellen Fakten aus dem
+    Gedaechtnis — suche zuerst. Liefert Treffer mit Titel, URL und Snippet.
 
     Args:
         query: Suchbegriff
@@ -74,6 +160,10 @@ async def web_search(
 
     if result_count <= 0:
         result_count = default_count
+
+    # Recency-sensitive query without explicit categories → prefer news (dated results).
+    if not categories and any(kw in query.lower() for kw in _RECENCY_KEYWORDS):
+        categories = ["news"]
 
     params: dict[str, str] = {
         "q": query,
@@ -94,28 +184,36 @@ async def web_search(
     if not results:
         return f"Keine Ergebnisse fuer '{query}' gefunden."
 
-    # Deduplicate by URL — SearXNG aggregates several engines and often returns
-    # the same page multiple times; drop entries without a usable URL.
+    # Deduplicate by URL (SearXNG aggregates engines → duplicate hits) and drop
+    # blocked hosts and entries without a usable URL.
+    blocked_domains = _get_blocked_domains()
     seen_urls: set[str] = set()
     deduped = []
     for r in results:
         url = (r.get("url") or "").strip()
-        if not url or url in seen_urls:
+        if not url or url in seen_urls or _is_blocked(r, blocked_domains):
             continue
         seen_urls.add(url)
         deduped.append(r)
     results = deduped
+    if not results:
+        return f"Keine Ergebnisse fuer '{query}' gefunden."
 
-    # Surface recency: results carrying a publishedDate come first (newest
-    # first), undated results keep their relevance order afterwards. Without
-    # this the model only sees dateless pages and cannot tell "latest" apart.
     def _pub(r: dict) -> str:
         p = r.get("publishedDate")
         return p if isinstance(p, str) else ""
 
-    dated = sorted((r for r in results if _pub(r)), key=_pub, reverse=True)
-    undated = [r for r in results if not _pub(r)]
-    results = (dated + undated)[:result_count]
+    # Primary ordering: relevance via embedding rerank (Perplexica-style). On any
+    # embedding failure, fall back to date-based ordering (newest dated first).
+    rerank_model = os.environ.get("SEARXNG_RERANK_MODEL", _DEFAULT_RERANK_MODEL).strip()
+    ollama_url = os.environ.get("SEARXNG_RERANK_URL") or os.environ.get("OLLAMA_URL") or _DEFAULT_OLLAMA_URL
+    ranked = await _rerank(query, results, rerank_model, ollama_url) if rerank_model else None
+    if ranked is not None:
+        results = ranked[:result_count]
+    else:
+        dated = sorted((r for r in results if _pub(r)), key=_pub, reverse=True)
+        undated = [r for r in results if not _pub(r)]
+        results = (dated + undated)[:result_count]
 
     lines = []
     for i, r in enumerate(results, 1):
@@ -125,7 +223,7 @@ async def web_search(
         if content and len(content) > 200:
             content = content[:200] + "..."
         published = _pub(r)
-        date_str = f" (Datum: {published[:10]})" if published else ""
+        date_str = f" (Datum: {published[:10]})" if published else " (Kein Datum)"
         lines.append(f"{i}. [{title}]({url}){date_str}\n   {content}")
 
     out = "\n\n".join(lines)
