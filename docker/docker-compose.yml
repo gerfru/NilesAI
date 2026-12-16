@@ -254,6 +254,7 @@ services:
       - TIMEZONE=${TIMEZONE:-Europe/Vienna}
       - LLM_BASE_URL=${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       - LLM_MODEL=${LLM_MODEL:-llama3.1:8b}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-4096}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
       - GOOGLE_ALLOWED_EMAILS=${GOOGLE_ALLOWED_EMAILS:-}

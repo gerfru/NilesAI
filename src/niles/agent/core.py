@@ -27,7 +27,7 @@ from ..sync.manager import CalendarSourceManager
 from ..user_store import UserStore
 from ..vikunja_store import VikunjaCredentialStore
 from ..whatsapp_store import WhatsAppSessionStore
-from .context import WEB_TOOL_PREFIXES, ContextBuilder
+from .context import WEB_SEARCH, WEB_TOOL_PREFIXES, ContextBuilder, WebContextFull
 from .prompts import load_system_prompt
 from .text_tool_parser import (
     is_rejected_tool_call,
@@ -39,6 +39,8 @@ from .tools import TOOL_REGISTRY, ToolContext
 from .tools.mcp import handle_mcp_tool
 
 logger = logging.getLogger(__name__)
+_WEB_CONTEXT_ERROR = "Die Websuche passt nicht ins Kontextfenster. Bitte grenze die Frage ein."
+_WEB_TOOL_ERROR = "Ich konnte aus den Suchergebnissen keine abschließende Antwort erstellen."
 
 
 class NilesAgent:
@@ -146,8 +148,7 @@ class NilesAgent:
         Retries ConnectError / TimeoutException (Ollama restart, momentary lag)
         twice with short backoff.  Auth / rate-limit errors raise immediately.
         """
-        # Pin Ollama's context window explicitly (its OpenAI-compat default is
-        # small, ~2048); merge into any caller-provided extra_body.
+        # Some OpenAI-compatible servers ignore num_ctx; match the server's actual window.
         extra_body = {**kwargs.pop("extra_body", {}), "options": {"num_ctx": self.llm_num_ctx}}
         if not self.llm_thinking:
             # Disable the model's chain-of-thought (e.g. qwen3's <think>) for speed and
@@ -285,17 +286,23 @@ class NilesAgent:
 
         for _round in range(MAX_TOOL_ROUNDS):
             try:
+                prompt, offered, limit = self._ctx.prepare_web_round(messages, all_tools)
                 _llm_start = time.monotonic()
                 stream = await self._llm_create(
                     model=self.model,
-                    messages=messages,
-                    tools=all_tools or None,
-                    tool_choice="auto" if all_tools else None,
-                    temperature=_temperature,
-                    max_tokens=self.llm_max_tokens,
+                    messages=prompt,
+                    tools=offered or None,
+                    tool_choice="auto" if offered else None,
+                    temperature=0 if all_tools and not offered else _temperature,
+                    max_tokens=limit,
                     stream=True,
                     stream_options={"include_usage": True},
                 )
+            except WebContextFull:
+                logger.warning("Insufficient context for web evidence")
+                yield {"type": "chunk", "text": _WEB_CONTEXT_ERROR}
+                yield {"type": "done"}
+                return
             except (httpx.HTTPError, OpenAIError) as e:
                 LLM_DURATION.observe(time.monotonic() - _llm_start)
                 logger.error("LLM call failed: %s", e)
@@ -319,9 +326,15 @@ class NilesAgent:
             finish_reason = _stream_state["finish_reason"]
             _buffering = _stream_state["buffering"]
 
+            if all_tools and not offered and (tool_calls_by_idx or is_rejected_tool_call(full_content)):
+                logger.warning("Blocked tool call in web answer phase")
+                yield {"type": "chunk", "text": _WEB_TOOL_ERROR}
+                yield {"type": "done"}
+                return
+
             # No tool calls → check for text-based tool call fallback
             if finish_reason != "tool_calls" or not tool_calls_by_idx:
-                _all_names = frozenset(t["function"]["name"] for t in all_tools)
+                _all_names = frozenset(t["function"]["name"] for t in offered)
                 parsed = self._try_parse_text_tool_call(full_content, _all_names) if full_content else None
                 if parsed:
                     logger.info("Detected text-based tool call (stream): %s", parsed["name"])
@@ -497,22 +510,33 @@ class NilesAgent:
         # Tool-call loop: LLM may request multiple rounds of tool calls
         for _round in range(MAX_TOOL_ROUNDS):
             try:
+                prompt, offered, limit = self._ctx.prepare_web_round(messages, all_tools)
                 _llm_start = time.monotonic()
                 response = await self._llm_create(
                     model=self.model,
-                    messages=messages,
-                    tools=all_tools or None,
-                    tool_choice="auto" if all_tools else None,
-                    temperature=_temperature,
-                    max_tokens=self.llm_max_tokens,
+                    messages=prompt,
+                    tools=offered or None,
+                    tool_choice="auto" if offered else None,
+                    temperature=0 if all_tools and not offered else _temperature,
+                    max_tokens=limit,
                 )
                 LLM_DURATION.observe(time.monotonic() - _llm_start)
+            except WebContextFull:
+                logger.warning("Insufficient context for web evidence")
+                return _WEB_CONTEXT_ERROR
             except (httpx.HTTPError, OpenAIError) as e:
                 LLM_DURATION.observe(time.monotonic() - _llm_start)
                 logger.error("LLM call failed: %s", e)
                 return "Entschuldigung, ich konnte die Anfrage nicht verarbeiten."
 
             choice = response.choices[0]
+            if (
+                all_tools
+                and not offered
+                and (choice.message.tool_calls or is_rejected_tool_call(choice.message.content or ""))
+            ):
+                logger.warning("Blocked tool call in web answer phase")
+                return _WEB_TOOL_ERROR
 
             # Record token usage if available
             if response.usage:
@@ -523,7 +547,7 @@ class NilesAgent:
             if choice.finish_reason != "tool_calls" or not choice.message.tool_calls:
                 content = choice.message.content or ""
                 action, bypass = await self._handle_text_tool_call(
-                    content, all_tools, messages, chat_id, _history_content
+                    content, offered, messages, chat_id, _history_content
                 )
                 if action == "bypass":
                     return bypass
@@ -641,6 +665,9 @@ class NilesAgent:
         except json.JSONDecodeError:
             TOOL_CALLS.labels(tool_name=name, success="false").inc()
             return {"error": "Invalid arguments"}
+
+        if name == WEB_SEARCH and isinstance(args, dict):
+            args.pop("follow_up", None)
 
         # Redact: argument values may contain PII (recipients, message text, names).
         logger.info(
