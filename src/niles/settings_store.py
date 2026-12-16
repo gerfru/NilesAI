@@ -54,7 +54,6 @@ EDITABLE_SETTINGS = {
     "weather_longitude",
     "weather_location_name",
     "feature_search",
-    "searxng_url",
     "feature_notion",
     "notion_token",
     "notion_sync_interval",
@@ -126,7 +125,6 @@ _VALIDATORS: dict[str, Callable[[Any], None]] = {
     "briefing_weekly_time": _validate_time_format,
     "weather_latitude": _validate_latitude,
     "weather_longitude": _validate_longitude,
-    "searxng_url": _validate_url,
     "llm_base_url": _validate_url,
 }
 

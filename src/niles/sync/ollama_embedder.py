@@ -52,28 +52,6 @@ class OllamaEmbedder:
             logger.exception("Ollama embedding request failed")
             return None
 
-    async def embed_batch(self, texts: list[str], *, prefix: str = "") -> list[list[float]] | None:
-        """Embed multiple texts in a single request. Returns None on failure.
-
-        Args:
-            texts: The texts to embed.
-            prefix: Task prefix applied to each text (e.g. "search_document: ").
-        """
-        if not texts:
-            return []
-        try:
-            response = await self._client.post(
-                f"{self._ollama_url}/api/embed",
-                json={"model": self._model, "input": [f"{prefix}{t}" for t in texts]},
-                timeout=_EMBED_TIMEOUT,
-            )
-            response.raise_for_status()
-            embeddings = response.json().get("embeddings", [])
-            return embeddings if len(embeddings) == len(texts) else None
-        except httpx.HTTPError, OSError, ValueError, TypeError, AttributeError:
-            logger.exception("Ollama batch embedding request failed")
-            return None
-
     async def close(self) -> None:
         """Close the underlying HTTP client."""
         await self._client.aclose()

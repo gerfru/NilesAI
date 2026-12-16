@@ -168,7 +168,7 @@ class TestTasksJudge:
 )
 class TestSearchToolJudge:
     async def test_web_search(self, real_agent):
-        """Agent should use mcp__searxng__search for web research."""
+        """Agent should use mcp__search__web_search for web research."""
         result = await run_and_judge(
             agent=real_agent,
             message="Recherchiere aktuelle Nachrichten zu KI",

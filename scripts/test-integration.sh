@@ -48,11 +48,6 @@ if [[ "${SIGNAL_API_URL:-}" == *"signal_api:"* ]]; then
     export SIGNAL_API_URL="http://localhost:18080"
 fi
 
-# SearXNG: only reachable inside Docker network (no Caddy route).
-if [[ "${SEARXNG_URL:-}" == *"searxng:"* ]]; then
-    export SEARXNG_URL="http://localhost:18888"
-fi
-
 # Activate venv (needed before Python-based token fetch)
 if [ ! -d .venv ]; then
     echo "Creating virtual environment..."
@@ -104,7 +99,6 @@ echo " PostgreSQL: $POSTGRES_HOST:$POSTGRES_HOST_PORT"
 echo " Evolution:  ${EVOLUTION_API_URL:-not set}"
 echo " Vikunja:    ${VIKUNJA_API_URL:-not set}"
 echo " Signal:     ${SIGNAL_API_URL:-not set}"
-echo " SearXNG:    ${SEARXNG_URL:-not set}"
 echo " Ollama:     ${LLM_BASE_URL:-http://127.0.0.1:11434/v1}"
 echo ""
 

@@ -796,20 +796,18 @@ Fetches a web page and extracts the main text content (strips navigation, ads, f
 - Max response size: 5 MB
 - Max redirects: 5
 
-### mcp__searxng__web_search
+### mcp__search__web_search
 
-Web search via SearXNG meta search engine. Only available when `FEATURE_SEARCH=true`.
+Brave LLM Context. Requires `FEATURE_SEARCH=true` and `BRAVE_SEARCH_API_KEY`.
 
 **Parameters:**
 
 | Name | Type | Required | Description |
 | ---- | ---- | -------- | ----------- |
-| `query` | string | Yes | Search query |
-| `max_results` | integer | No | Max results (default: 10) |
-| `language` | string | No | Language code (default: `de`) |
-| `time_range` | string | No | Time filter (e.g., `day`, `week`, `month`) |
+| `query` | string | Yes | Public search terms (1–400 characters, up to 50 words) |
+| `freshness` | string | No | Brave publication filter: `pd` (day), `pw` (week), `pm` (month). Publication time does not establish event time. |
 
-**Return:** Search results with title, URL, and snippet. Formatted for LLM context (low token usage).
+**Return:** Up to five unique sources in Brave order, each with a title, URL and extracted passages. The request targets 2,048 tokens across sources; the agent separately caps MCP output.
 
 ### search_notion
 

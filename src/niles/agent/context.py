@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-WEB_TOOL_PREFIXES = ("mcp__searxng__", "mcp__fetch__")
+WEB_TOOL_PREFIXES = ("mcp__search__", "mcp__fetch__")
 
 
 class ContextBuilder:
@@ -367,28 +367,14 @@ class ContextBuilder:
         if not event.get("metadata", {}).get("web_search", True):
             mcp_tools = [t for t in mcp_tools if not t["function"]["name"].startswith(WEB_TOOL_PREFIXES)]
             system_prompt += (
-                "\n\nWebsuche und Webseitenabruf sind deaktiviert. Bei Fragen zu aktuellen "
-                "öffentlichen Informationen (z. B. Schlagzeilen, Veranstaltungen, Preisen oder "
-                "Softwareversionen) rufe kein Ersatztool auf. Erkläre, dass du die Aktualität "
-                "ohne Websuche nicht prüfen kannst. Persönliche Anfragen und Wetterfragen "
-                "beantwortest du weiterhin mit dem passenden Spezialtool."
+                "\nWebsuche und Seitenabruf deaktiviert. Nutze keine Ersatztools für öffentliche "
+                "Fragen. Sage, dass du die Aktualität nicht prüfen kannst. Wetter und persönliche Tools bleiben verfügbar."
             )
-        elif any(t["function"]["name"].startswith("mcp__searxng__") for t in mcp_tools):
+        elif any(t["function"]["name"].startswith("mcp__search__") for t in mcp_tools):
             system_prompt += (
-                "\n\n## Websuche\n"
-                "Du kannst das Web durchsuchen (`mcp__searxng__web_search`) und Seiten "
-                "abrufen (`mcp__fetch__fetch_url`). Prüfe aktuelle Preise und die neueste "
-                "oder aktuell stabile Softwareversion immer zuerst per Websuche. "
-                "Nutze die Suche fuer Fragen zu öffentlichen Ereignissen, Ergebnissen, News oder Fakten, "
-                "die du nicht sicher weisst — behaupte nie aktuelle Fakten aus dem "
-                "Gedaechtnis. Fuer lokale Daten (Kontakte, Termine, Aufgaben) nutze die "
-                "lokalen Tools; fuer reine Konversation kein Tool.\n"
-                'Bei Nachrichten und aktuellen Sportergebnissen setze `categories=["news"]` '
-                'und ggf. `time_range` (z.B. "week"). Für Preise und Versionen bevorzuge '
-                'offizielle Quellen mit `categories=["general"]`. '
-                'Bezeichne ein konkretes Datum/Ergebnis nur dann als "aktuell"/"letztes", '
-                "wenn es durch ein Datum in den Treffern belegt ist; sonst weise darauf hin, "
-                "dass du die Aktualitaet nicht sicher bestimmen kannst."
+                "\nPrüfe aktuelle Preise, Versionen, Ergebnisse, Veranstaltungen, News und unsichere Fakten "
+                "zuerst per Websuche ohne Ankündigung. Bevorzuge offizielle Quellen. "
+                "Prüfe Datum und Belege. Nenne Unsicherheiten."
             )
 
         all_tools = list(tools)

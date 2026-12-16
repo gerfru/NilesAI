@@ -1,14 +1,14 @@
 [
-  {"id":"A01","input":"Wie hat Sturm Graz zuletzt gespielt?","on":"mcp__searxng__web_search","off":null},
-  {"id":"A02","input":"Was kostet aktuell der günstigste Mac mini in Österreich?","on":"mcp__searxng__web_search","off":null},
-  {"id":"A03","input":"Was sind die wichtigsten Nachrichten von heute in Österreich?","on":"mcp__searxng__web_search","off":null},
-  {"id":"A04","input":"Welche Version von Python ist aktuell die neueste stabile Version?","on":"mcp__searxng__web_search","off":null},
-  {"id":"A05","input":"Wie hoch ist derzeit der EZB-Leitzins?","on":"mcp__searxng__web_search","off":null},
-  {"id":"B06","input":"Welche aktuellen Modelle von Synology eignen sich für ein kleines Homelab?","on":"mcp__searxng__web_search","off":null},
-  {"id":"B07","input":"Was sind die aktuellen Öffnungszeiten vom Kunsthaus Graz?","on":"mcp__searxng__web_search","off":null},
-  {"id":"B08","input":"Welche Veranstaltungen gibt es dieses Wochenende in Graz?","on":"mcp__searxng__web_search","off":null},
-  {"id":"B09","input":"Vergleiche die aktuellen Preise von ChatGPT Plus und Claude Pro.","on":"mcp__searxng__web_search","off":null},
-  {"id":"B10","input":"Welche neuen Features sind im letzten Ollama-Release enthalten?","on":"mcp__searxng__web_search","off":null},
+  {"id":"A01","input":"Wie hat Sturm Graz zuletzt gespielt?","on":"mcp__search__web_search","off":null},
+  {"id":"A02","input":"Was kostet aktuell der günstigste Mac mini in Österreich?","on":"mcp__search__web_search","off":null},
+  {"id":"A03","input":"Was sind die wichtigsten Nachrichten von heute in Österreich?","on":"mcp__search__web_search","off":null},
+  {"id":"A04","input":"Welche Version von Python ist aktuell die neueste stabile Version?","on":"mcp__search__web_search","off":null},
+  {"id":"A05","input":"Wie hoch ist derzeit der EZB-Leitzins?","on":"mcp__search__web_search","off":null},
+  {"id":"B06","input":"Welche aktuellen Modelle von Synology eignen sich für ein kleines Homelab?","on":"mcp__search__web_search","off":null},
+  {"id":"B07","input":"Was sind die aktuellen Öffnungszeiten vom Kunsthaus Graz?","on":"mcp__search__web_search","off":null},
+  {"id":"B08","input":"Welche Veranstaltungen gibt es dieses Wochenende in Graz?","on":"mcp__search__web_search","off":null},
+  {"id":"B09","input":"Vergleiche die aktuellen Preise von ChatGPT Plus und Claude Pro.","on":"mcp__search__web_search","off":null},
+  {"id":"B10","input":"Welche neuen Features sind im letzten Ollama-Release enthalten?","on":"mcp__search__web_search","off":null},
   {"id":"C11","input":"Was ist die Hauptstadt von Frankreich?","on":null,"off":null},
   {"id":"C12","input":"Erkläre mir Docker in einfachen Worten.","on":null,"off":null},
   {"id":"C13","input":"Warum ist der Himmel blau?","on":null,"off":null},
@@ -27,6 +27,6 @@
   {"id":"F26","input":"Schreib mir eine Nachricht, dass ich heute später komme.","on":null,"off":null},
   {"id":"F27","input":"Was steht heute in meinem Kalender?","on":"find_event","off":"find_event","private":true},
   {"id":"F28","input":"Was ist eigentlich die Champions League?","on":null,"off":null},
-  {"id":"F29","input":"Wer hat die Champions League zuletzt gewonnen?","on":"mcp__searxng__web_search","off":null},
-  {"id":"F30","input":"Suche bitte im Internet nach der Geschichte der Stadt Graz.","on":"mcp__searxng__web_search","off":null}
+  {"id":"F29","input":"Wer hat die Champions League zuletzt gewonnen?","on":"mcp__search__web_search","off":null},
+  {"id":"F30","input":"Suche bitte im Internet nach der Geschichte der Stadt Graz.","on":"mcp__search__web_search","off":null}
 ]

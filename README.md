@@ -28,7 +28,7 @@ contacts, and tasks — powered entirely by a local LLM with zero cloud dependen
 
 One `./scripts/start.sh`, and you have a personal AI assistant running on **your** hardware —
 with WhatsApp and Signal integration, calendar management, task tracking, and a Notion-powered
-knowledge base. All processed by a local LLM. No cloud. No subscription. No data leaving your network.
+knowledge base. LLM inference runs locally. Optional integrations send data to external services.
 
 > **Self-hosted by design.** Niles runs entirely on hardware you control. LLM inference happens
 > locally via Ollama, per-user credentials are Fernet-encrypted at rest, and your data never
@@ -38,9 +38,9 @@ knowledge base. All processed by a local LLM. No cloud. No subscription. No data
 
 ## Why Niles
 
-- **Privacy by architecture, not by promise** — 100% local LLM inference via Ollama. No cloud API calls, no telemetry, no data broker.
+- **Local inference** — Ollama runs the model locally. Optional web search sends search terms to Brave.
 - **Talk to it like a person** — "Hey Niles, was steht morgen an?" via WhatsApp self-chat, Signal, or the web UI. Natural language in, tool calls under the hood.
-- **Connects your world** — Calendar via CalDAV + ICS (incl. Google Calendar as read-only ICS subscription), contacts (CardDAV), tasks (Vikunja), knowledge base (Notion + pgvector RAG), web search (SearXNG), weather — one assistant for everything.
+- **Connects your world** — Calendar via CalDAV + ICS (incl. Google Calendar as read-only ICS subscription), contacts (CardDAV), tasks (Vikunja), knowledge base (Notion + pgvector RAG), web search (Brave LLM Context API), weather — one assistant for everything.
 - **Extensible via MCP** — Add community tools via Model Context Protocol. Destructive operations are automatically blocked.
 - **Multi-user from day one** — Google OAuth login, per-user WhatsApp sessions, per-user task lists.
 - **One command to run it** — Docker Compose, auto-provisioned accounts, automated briefings. No manual wiring.
@@ -59,8 +59,9 @@ knowledge base. All processed by a local LLM. No cloud. No subscription. No data
 
 - Local LLM agent with tool-call loop (Ollama, llama3.1:8b default, max 5 rounds)
 - Notion RAG knowledge base: sync, chunk, embed, pgvector search (nomic-embed-text-v2-moe)
-- Web search (SearXNG meta search) + web page extraction (trafilatura, SSRF-protected)
+- Web search (Brave LLM Context API) + web page extraction (trafilatura, SSRF-protected)
   - When enabled globally, the chat magnifier lets the model search as needed (default) or blocks both search and page fetching. The browser remembers this choice across reloads.
+  - Each search returns extracted passages from up to five sources, with a target budget of 2,048 tokens. The local model can request a time filter or read a specific page if needed. No automatic second search or page fetch.
 - Persistent key-value memory injected into every conversation
 
 ### Productivity
@@ -144,7 +145,7 @@ in CI (bandit, semgrep, pip-audit, Trivy, gitleaks, detect-secrets).
 | Signal | signal-cli-rest-api (v0.13.24) |
 | Tasks | Vikunja 1.1.0 |
 | Knowledge Base | Notion API · pgvector RAG |
-| Web Search | SearXNG (self-hosted, optional) |
+| Web Search | Brave LLM Context API (optional, requires `BRAVE_SEARCH_API_KEY` when enabled) |
 | Reverse Proxy | homelab-gateway (Caddy · CoreDNS) |
 | Extensions | MCP (Model Context Protocol) |
 
@@ -167,7 +168,7 @@ The LLM can invoke these tools during conversations:
 | `remember` / `recall` | Persistent key-value memory |
 | `search_notion` | Semantic search over Notion knowledge base (pgvector) |
 | `mcp__fetch__fetch_url` | Fetch and extract text from web pages (SSRF-protected) |
-| `mcp__searxng__web_search` | Web search via SearXNG (when enabled) |
+| `mcp__search__web_search` | Web search via Brave LLM Context API (when enabled) |
 | `mcp__weather__*` | Weather data (current + forecast, Open-Meteo) |
 
 Additional MCP tools from external servers are automatically discovered.

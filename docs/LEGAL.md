@@ -111,7 +111,6 @@ those modifications must remain under MPL. Using the libraries unmodified
 | Ollama | MIT | Host-installed (not bundled) | [github.com/ollama/ollama](https://github.com/ollama/ollama) |
 | PostgreSQL | PostgreSQL License | Docker image | [postgresql.org](https://www.postgresql.org/) |
 | Caddy | Apache-2.0 | Docker image | [caddyserver.com](https://caddyserver.com/) |
-| SearXNG | AGPL-3.0 | Docker image | [github.com/searxng/searxng](https://github.com/searxng/searxng) |
 | Evolution API | Modified Apache-2.0 | Docker image | [github.com/EvolutionAPI/evolution-api](https://github.com/EvolutionAPI/evolution-api) |
 | **Vikunja** | **AGPL-3.0** | Docker image | [vikunja.io](https://vikunja.io/) |
 | signal-cli-rest-api | MIT | Docker image | [github.com/bbernhard/signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) |
@@ -279,6 +278,7 @@ The following outbound connections are made during normal operation:
 | Google APIs (optional) | OAuth login, Calendar sync | OAuth tokens |
 | Open-Meteo API (optional) | Weather data & geocoding | Latitude, longitude (public API, no auth) |
 | Ollama (localhost) | LLM inference | Prompt text (local only) |
+| Brave LLM Context API (optional) | Web search | Model-generated search terms sent to Brave; use only for public information |
 
 No data is sent to the software author or any analytics service.
 

@@ -3,7 +3,7 @@
 
 import httpx
 
-from ..config import Settings, apply_overrides
+from ..config import Settings, apply_overrides, require_search_key
 from ..settings_store import SettingsStore
 
 
@@ -26,6 +26,8 @@ class SettingsAction:
             parsed = value.lower() in ("true", "1", "on")
         else:
             parsed = value
+        if key == "feature_search" and parsed:
+            require_search_key(current_settings)
         await self.settings_store.set(key, parsed)
         return apply_overrides(current_settings, {key: parsed})
 

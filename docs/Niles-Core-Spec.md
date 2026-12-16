@@ -29,7 +29,6 @@ Niles is a local, private AI butler on a Mac Mini M4. It receives events from va
 | Niles Core (FastAPI) | 8000 | `https://niles.example.local` | Python backend + web UI |
 | Vikunja 1.1.0 | 3456 | `https://vikunja.example.local` | Todo/task management |
 | signal-cli-rest-api | 8080 | Not exposed | Signal gateway (optional) |
-| SearXNG | 8080 | Not exposed | Meta search engine (optional, profile `search`) |
 | Langfuse >= 4.59.0 | 3000 | `127.0.0.1:3000` | LLM tracing (optional, profile `langfuse`, Python SDK v5) |
 
 **Network architecture:** All Docker services communicate internally via HTTP on `niles_network`. External access through homelab-gateway (Caddy reverse proxy on `proxy` network, HTTPS with self-signed certs, subdomain-based routing). PostgreSQL and internal service ports are not exposed. signal-cli-rest-api runs as a Docker service alongside other containers (activated via `feature_signal` in Settings UI).
@@ -204,7 +203,7 @@ Niles/
 │       │   │   ├── __init__.py
 │       │   │   ├── __main__.py
 │       │   │   └── server.py
-│       │   └── search/               # SearXNG web search MCP server (FEATURE_SEARCH)
+│       │   └── search/               # Brave LLM Context API web search MCP server (FEATURE_SEARCH)
 │       │       ├── __init__.py
 │       │       ├── __main__.py
 │       │       └── server.py
@@ -274,9 +273,7 @@ Niles/
 │   └── versions/                    # Migration files (001_baseline, ..., 012_memory_user_id)
 ├── config/
 │   ├── soul.md                       # Agent personality
-│   ├── mcp_servers.yaml              # MCP server configuration
-│   └── searxng/
-│       └── settings.yml              # SearXNG engine config
+│   └── mcp_servers.yaml              # MCP server configuration
 ├── docker/
 │   ├── docker-compose.yml
 │   ├── Dockerfile.niles              # Non-root user (UID 1000)
@@ -466,9 +463,9 @@ class Settings(BaseSettings):
     feature_signal: bool = False
     # Trusted reverse proxy CIDR for X-Forwarded-For (empty = disabled)
     trusted_proxy: str = ""
-    # Web Search (SearXNG)
+    # Web Search (Brave LLM Context API)
     feature_search: bool = False
-    searxng_url: str = "http://searxng:8080"
+    brave_search_api_key: SecretStr = SecretStr("")
     # Briefing / Digest
     briefing_channel: str = "whatsapp"  # whatsapp | signal | both
     feature_briefing_daily: bool = False
@@ -568,7 +565,7 @@ class NilesAgent:
 | `mcp__gws__*` | varies | Google Calendar tools via per-user gws MCP (when Google connected). |
 | `mcp__weather__*` | varies | Weather tools via MCP (Open-Meteo, always active). |
 | `mcp__fetch__fetch_url` | `url: str, max_chars?: int` | Fetch and extract text from a web page (always active). SSRF-protected. |
-| `mcp__searxng__web_search` | `query: str, result_count?: int, ...` | Web search via SearXNG (when `feature_search=true`). |
+| `mcp__search__web_search` | `query: str, freshness?: str` | Web search via Brave LLM Context API (when `feature_search=true`). |
 | `search_notion` | `query: str, max_results?: int` | Semantic search over Notion knowledge base (when `feature_notion=true`). |
 
 **Pipeline per event:**
@@ -642,7 +639,7 @@ EDITABLE_SETTINGS = {
     "feature_briefing_daily", "feature_briefing_weekly",
     "briefing_daily_time", "briefing_weekly_time", "briefing_channel",
     "weather_latitude", "weather_longitude", "weather_location_name",
-    "feature_search", "searxng_url",
+    "feature_search",
     "feature_notion", "notion_token", "notion_sync_interval",
     "notion_embedding_model", "notion_chunk_size", "notion_chunk_overlap",
     "notion_similarity_threshold",
@@ -863,7 +860,7 @@ servers:
       KEY: "${ENV_VAR}"           # ${VAR} expands from environment
 ```
 
-The `enabled` field supports environment variable expansion and defaults to `"true"`. Values like `"false"`, `"0"`, `"no"` skip the server. This mechanism controls feature-gated servers (e.g., SearXNG only starts when `FEATURE_SEARCH=true`).
+The `enabled` field supports environment variable expansion and defaults to `"true"`. Values like `"false"`, `"0"`, `"no"` skip the server. This mechanism controls feature-gated servers (e.g., the search MCP server only starts when `FEATURE_SEARCH=true`).
 
 **Configured servers:**
 
@@ -871,7 +868,7 @@ The `enabled` field supports environment variable expansion and defaults to `"tr
 | ------ | ------ | ------------- | ----------- |
 | `weather` | `niles.mcp.weather` | Yes | Open-Meteo weather data (current + forecast) |
 | `fetch` | `niles.mcp.fetch` | Yes | Web page text extraction via trafilatura. SSRF protection (private IP blocklist). |
-| `searxng` | `niles.mcp.search` | No (`FEATURE_SEARCH`) | SearXNG meta search (Google, Bing, DuckDuckGo, Wikipedia). Requires SearXNG Docker container. |
+| `search` | `niles.mcp.search` | No (`FEATURE_SEARCH`) | Brave LLM Context API (up to five results). Requires `BRAVE_SEARCH_API_KEY`. |
 
 **Destructive tool blocking:** During tool discovery, MCP tools with destructive name prefixes are automatically blocked (delete, remove, drop, destroy, purge, erase, wipe, truncate). Case-insensitive. Blocked tools are logged but not registered. This prevents an MCP server from accidentally exposing deletion capabilities to the LLM.
 
@@ -1296,7 +1293,7 @@ Niles follows the principle **"Read and create, never delete"**:
 - **`MemoryStore.delete()` exists** but is NOT exposed as a tool -- only used internally by the web UI.
 - **MCP tools:** Destructive name prefixes are automatically blocked (#3.19).
 - **Evolution API:** Niles only uses `sendText` and `findMessages` -- no delete endpoints.
-- **soul.md Rule 7:** The LLM is explicitly instructed that it cannot delete data and should refer users to the respective app for deletion requests.
+- **soul.md:** The LLM is explicitly instructed that it cannot delete data and should refer users to the respective app for deletion requests.
 
 | Integration | Read | Create | Modify | Delete |
 | ----------- | ---- | ------ | ------ | ------ |
@@ -1307,7 +1304,7 @@ Niles follows the principle **"Read and create, never delete"**:
 | Signal (signal-cli-rest-api) | Yes | Yes (send) | No | No |
 | Contacts (CardDAV) | Yes | No | No | No |
 | Memory (PostgreSQL) | Yes | Yes | Yes (update) | No |
-| Web Search (SearXNG) | Yes | No | No | No |
+| Web Search (Brave LLM Context API) | Yes | No | No | No |
 | Web Fetch | Yes | No | No | No |
 | Notion (Knowledge Base) | Yes | No | No | No |
 
@@ -1374,7 +1371,7 @@ Pydantic Settings (`src/niles/config.py`) loads values from `.env` and environme
 | `briefing_daily_time` | `"07:30"` | `BRIEFING_DAILY_TIME` | No |
 | `briefing_weekly_time` | `"07:15"` | `BRIEFING_WEEKLY_TIME` | No |
 | `feature_search` | `false` | `FEATURE_SEARCH` | No\*\*\*\*\* |
-| `searxng_url` | `"http://searxng:8080"` | `SEARXNG_URL` | No |
+| `brave_search_api_key` | empty | `BRAVE_SEARCH_API_KEY` | If search enabled |
 | `feature_notion` | `false` | `FEATURE_NOTION` | No\*\*\*\*\*\* |
 | `notion_token` | `""` | `NOTION_TOKEN` | No |
 | `notion_sync_interval` | `30` | `NOTION_SYNC_INTERVAL` | No |
@@ -1399,7 +1396,7 @@ Pydantic Settings (`src/niles/config.py`) loads values from `.env` and environme
 
 \*\*\*\* Required if Signal integration is desired. Phone number is auto-discovered after QR linking.
 
-\*\*\*\*\* Enables SearXNG web search. Requires the SearXNG Docker container (profile `search`).
+\*\*\*\*\* Enables Brave LLM Context API web search. Requires `BRAVE_SEARCH_API_KEY`.
 
 \*\*\*\*\*\* Enables Notion knowledge base (RAG). Requires `notion_token` and `ollama pull nomic-embed-text-v2-moe`.
 
@@ -1442,7 +1439,7 @@ VIKUNJA_PUBLIC_URL=https://vikunja.example.local
 
 **Required:** `EVOLUTION_POSTGRES_PASSWORD`, `EVOLUTION_API_KEY`.
 
-**Optional:** `NILES_API_KEY`, `SESSION_SECRET`, `BASE_URL`, `WEBHOOK_BASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_EMAILS`, `CARDDAV_URL`, `CARDDAV_USER`, `CARDDAV_PASSWORD`, `CALDAV_URL`, `CALDAV_USER`, `CALDAV_PASSWORD`, `CALDAV_CALENDARS` (legacy, auto-migrated into DB), `VIKUNJA_API_URL`, `VIKUNJA_PUBLIC_URL`, `VIKUNJA_JWT_SECRET` (Docker only), `SIGNAL_API_URL`, `SIGNAL_PHONE_NUMBER`, `FEATURE_SIGNAL_SEND_OTHERS`, `BRIEFING_CHANNEL`, `FEATURE_BRIEFING_DAILY`, `FEATURE_BRIEFING_WEEKLY`, `BRIEFING_DAILY_TIME`, `BRIEFING_WEEKLY_TIME`, `LOG_LEVEL`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TEMPERATURE_TOOLS`, `LLM_TEMPERATURE_CHAT`, `LLM_MAX_TOKENS`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `TIMEZONE`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_LOCATION_NAME`, `EVOLUTION_API_URL`, `EVOLUTION_INSTANCE`, `FEATURE_WHATSAPP_SEND_OTHERS`, `FEATURE_SEARCH`, `SEARXNG_URL`, `SEARXNG_SECRET_KEY`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST_PORT` (Docker debugging), `CADDY_HOSTS_443`, `CADDY_HOSTS_8443`, `CADDY_HOSTS_3457` (Caddy reverse proxy hostnames).
+**Optional:** `NILES_API_KEY`, `SESSION_SECRET`, `BASE_URL`, `WEBHOOK_BASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_EMAILS`, `CARDDAV_URL`, `CARDDAV_USER`, `CARDDAV_PASSWORD`, `CALDAV_URL`, `CALDAV_USER`, `CALDAV_PASSWORD`, `CALDAV_CALENDARS` (legacy, auto-migrated into DB), `VIKUNJA_API_URL`, `VIKUNJA_PUBLIC_URL`, `VIKUNJA_JWT_SECRET` (Docker only), `SIGNAL_API_URL`, `SIGNAL_PHONE_NUMBER`, `FEATURE_SIGNAL_SEND_OTHERS`, `BRIEFING_CHANNEL`, `FEATURE_BRIEFING_DAILY`, `FEATURE_BRIEFING_WEEKLY`, `BRIEFING_DAILY_TIME`, `BRIEFING_WEEKLY_TIME`, `LOG_LEVEL`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_TEMPERATURE_TOOLS`, `LLM_TEMPERATURE_CHAT`, `LLM_MAX_TOKENS`, `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `TIMEZONE`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`, `WEATHER_LOCATION_NAME`, `EVOLUTION_API_URL`, `EVOLUTION_INSTANCE`, `FEATURE_WHATSAPP_SEND_OTHERS`, `FEATURE_SEARCH`, `BRAVE_SEARCH_API_KEY`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_HOST_PORT` (Docker debugging), `CADDY_HOSTS_443`, `CADDY_HOSTS_8443`, `CADDY_HOSTS_3457` (Caddy reverse proxy hostnames).
 
 See `.env.example` for complete documentation.
 
@@ -1475,7 +1472,6 @@ Multi-stage build (Builder → gws-downloader → Runtime):
 | `niles_evolution_api` | `evoapicloud/evolution-api:v2.3.7` | niles_network, proxy | WhatsApp gateway |
 | `vikunja` | `vikunja/vikunja:1.1.0` | niles_network, proxy | Todo/task management |
 | `niles_signal_api` | `bbernhard/signal-cli-rest-api:1771797934-ci` | niles_network | Signal gateway (signal-cli v0.13.24) |
-| `niles_searxng` | `searxng/searxng:2025.5.10-1b787ed35` | niles_network | Meta search engine (profile `search`) |
 | `niles_langfuse` | `langfuse/langfuse:4.59.0` (digest-pinned) | niles_network | LLM tracing (opt-in, profile `langfuse`, Python SDK v5) |
 
 HTTPS termination is handled by `gateway-caddy` in the separate [homelab-gateway](../../homelab-gateway) repo.
@@ -1489,7 +1485,7 @@ All containers on bridge network `niles_network` (internal) + `proxy` (external,
 - `evolution_api` -> `niles_core:8000` (webhook)
 - `niles_core` -> `vikunja:3456` (task management API)
 - `niles_core` -> `signal_api:8080` (Signal messaging, optional)
-- `niles_core` -> `searxng:8080` (SearXNG search, optional, via MCP)
+- `niles_core` -> `https://api.search.brave.com` (public search terms, optional, via MCP)
 - `niles_core` -> `host.docker.internal:11434` (Ollama on host)
 
 ### 7.4 Volumes
@@ -1502,7 +1498,6 @@ All containers on bridge network `niles_network` (internal) + `proxy` (external,
 | `caddy_config` | `/config` | Caddy configuration |
 | `~/.evolution/instances` | `/evolution/instances` | WhatsApp sessions |
 | `signal_cli_config` | `/home/.local/share/signal-cli` | Signal account data |
-| `searxng_data` | `/etc/searxng` | SearXNG configuration |
 | `../config` | `/app/config:ro` | Agent configuration |
 
 ---
@@ -1534,7 +1529,7 @@ All containers on bridge network `niles_network` (internal) + `proxy` (external,
 | Signal Gateway | signal-cli-rest-api | 1771797934-ci (signal-cli v0.13.24) |
 | HTML Extraction | trafilatura | >= 2.0.0 |
 | Search MCP | niles.mcp.search (built-in) | — |
-| Search Engine | SearXNG | 2025.5.10-1b787ed35 (Docker) |
+| Search Engine | Brave LLM Context API | LLM Context v1 |
 
 ### pyproject.toml Dependencies
 

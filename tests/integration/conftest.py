@@ -1,7 +1,7 @@
 """Integration test fixtures — real services, no mocking.
 
 These fixtures connect to real PostgreSQL, Ollama, Evolution API, Vikunja,
-Signal API, and SearXNG instances.  Tests skip gracefully when a required
+Signal API, and Brave Search. Tests skip gracefully when a required
 service is not reachable.
 """
 
@@ -48,8 +48,6 @@ SIGNAL_API_URL = _env("SIGNAL_API_URL", "http://127.0.0.1:8080")
 SIGNAL_PHONE = _env("SIGNAL_PHONE_NUMBER", "")
 
 OLLAMA_BASE_URL = _env("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
-
-SEARXNG_URL = _env("SEARXNG_URL", "http://127.0.0.1:8888")
 
 
 # ---------------------------------------------------------------------------
@@ -214,17 +212,6 @@ async def ollama_available():
             resp.raise_for_status()
         except httpx.ConnectError, httpx.HTTPError:
             pytest.skip(f"Ollama not reachable at {ollama_url}")
-
-
-@pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def searxng_available():
-    """Check SearXNG reachability."""
-    async with httpx.AsyncClient(timeout=5) as client:
-        try:
-            resp = await client.get(f"{SEARXNG_URL}/")
-            resp.raise_for_status()
-        except httpx.ConnectError, httpx.HTTPError:
-            pytest.skip(f"SearXNG not reachable at {SEARXNG_URL}")
 
 
 # ---------------------------------------------------------------------------

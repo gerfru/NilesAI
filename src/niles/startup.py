@@ -23,7 +23,7 @@ from .actions.weather import WeatherAction
 from .actions.whatsapp import WhatsAppAction
 from .actions.whatsapp_setup import WhatsAppSetupAction
 from .agent.core import NilesAgent
-from .config import Settings, apply_overrides
+from .config import Settings, apply_overrides, require_search_key
 from .contact_store import ContactStore
 from .crypto import FieldEncryptor
 from .event_store import EventStore
@@ -381,7 +381,8 @@ async def setup_mcp_and_actions(
         os.environ["WEATHER_LONGITUDE"] = settings.weather_longitude
     os.environ["WEATHER_TIMEZONE"] = settings.timezone
     os.environ["FEATURE_SEARCH"] = str(settings.feature_search).lower()
-    os.environ["SEARXNG_URL"] = settings.searxng_url
+    if settings.feature_search:
+        os.environ["BRAVE_SEARCH_API_KEY"] = require_search_key(settings)
 
     mcp_manager = MCPManager()
     await mcp_manager.start_all()

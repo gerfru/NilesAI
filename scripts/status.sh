@@ -25,9 +25,6 @@ echo ""
 # Check Docker
 echo "Docker Services:"
 COMPOSE_CMD="docker compose -f docker/docker-compose.yml --env-file .env"
-if grep -qsE '^FEATURE_SEARCH\s*=\s*"?true"?' .env 2>/dev/null; then
-    COMPOSE_CMD="$COMPOSE_CMD --profile search"
-fi
 $COMPOSE_CMD ps
 echo ""
 
