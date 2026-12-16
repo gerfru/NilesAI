@@ -20,20 +20,13 @@ servers:
       WEATHER_LONGITUDE: "${WEATHER_LONGITUDE}"
       WEATHER_TIMEZONE: "${WEATHER_TIMEZONE}"
 
-  # Web Search via SearXNG (enabled when FEATURE_SEARCH=true)
-  searxng:
+  # Brave LLM Context
+  search:
     command: python
     args: ["-m", "niles.mcp.search"]
     enabled: "${FEATURE_SEARCH}"
     env:
-      SEARXNG_URL: "${SEARXNG_URL}"
-      SEARXNG_RESULT_COUNT: "10"
-      SEARXNG_LANGUAGE: "de"
-      # Relevance reranking of results via embeddings (empty = disabled → date ordering)
-      SEARXNG_RERANK_MODEL: "nomic-embed-text"
-      SEARXNG_RERANK_URL: "http://host.docker.internal:11434"
-      # Optional host blocklist, comma-separated (default empty)
-      SEARXNG_BLOCK_DOMAINS: ""
+      BRAVE_SEARCH_API_KEY: "${BRAVE_SEARCH_API_KEY}"
 
   # Web Fetch — extract text from URLs (always active, no external container)
   fetch:

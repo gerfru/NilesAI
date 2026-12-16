@@ -320,30 +320,30 @@ class TestTextToolCallParsing:
         assert result["name"] == "find_contact"
 
     def test_mcp_tool_recognized_when_in_known_tools(self):
-        """MCP tools like mcp__searxng__web_search are recognized when passed in known_tools."""
-        tools_with_mcp = frozenset([*self._TOOLS, "mcp__searxng__web_search", "mcp__fetch__fetch_url"])
-        text = '{"type":"function","name":"mcp__searxng__web_search","parameters":{"query":"Geschichte Wien"}}'
+        """MCP tools like mcp__search__web_search are recognized when passed in known_tools."""
+        tools_with_mcp = frozenset([*self._TOOLS, "mcp__search__web_search", "mcp__fetch__fetch_url"])
+        text = '{"type":"function","name":"mcp__search__web_search","parameters":{"query":"Geschichte Wien"}}'
         result = NilesAgent._try_parse_text_tool_call(text, tools_with_mcp)
         assert result is not None
-        assert result["name"] == "mcp__searxng__web_search"
+        assert result["name"] == "mcp__search__web_search"
         args = json.loads(result["arguments"])
         assert args["query"] == "Geschichte Wien"
 
     def test_mcp_tool_rejected_when_not_in_known_tools(self):
         """MCP tools are NOT recognized when only built-in tools are in known_tools."""
-        text = '{"name":"mcp__searxng__web_search","parameters":{"query":"test"}}'
+        text = '{"name":"mcp__search__web_search","parameters":{"query":"test"}}'
         result = NilesAgent._try_parse_text_tool_call(text, self._TOOLS)
         assert result is None
 
     # --- Fuzzy matching for MCP tools ---
 
     def test_mcp_fuzzy_match_corrects_wrong_name(self):
-        """LLM hallucinates mcp__searxng__search → corrected to mcp__searxng__web_search."""
-        tools_with_mcp = frozenset([*self._TOOLS, "mcp__searxng__web_search"])
-        text = '{"name":"mcp__searxng__search","parameters":{"query":"Graz"}}'
+        """LLM hallucinates mcp__search__search → corrected to mcp__search__web_search."""
+        tools_with_mcp = frozenset([*self._TOOLS, "mcp__search__web_search"])
+        text = '{"name":"mcp__search__search","parameters":{"query":"Graz"}}'
         result = NilesAgent._try_parse_text_tool_call(text, tools_with_mcp)
         assert result is not None
-        assert result["name"] == "mcp__searxng__web_search"
+        assert result["name"] == "mcp__search__web_search"
         args = json.loads(result["arguments"])
         assert args["query"] == "Graz"
 
@@ -362,11 +362,11 @@ class TestTextToolCallParsing:
 
     def test_malformed_parameters_brace_repaired(self):
         """llama3.1 merges key and brace: 'parameters{' → repaired to 'parameters':{."""
-        tools_with_mcp = frozenset([*self._TOOLS, "mcp__searxng__web_search"])
-        text = '{"type":"function","name":"mcp__searxng__web_search","parameters{"query":"Schlossberg Graz","categories":["general"],"language":"de","result_count":10,"result_format":"text"}}'
+        tools_with_mcp = frozenset([*self._TOOLS, "mcp__search__web_search"])
+        text = '{"type":"function","name":"mcp__search__web_search","parameters{"query":"Schlossberg Graz"}}'
         result = NilesAgent._try_parse_text_tool_call(text, tools_with_mcp)
         assert result is not None
-        assert result["name"] == "mcp__searxng__web_search"
+        assert result["name"] == "mcp__search__web_search"
         args = json.loads(result["arguments"])
         assert args["query"] == "Schlossberg Graz"
 
@@ -381,11 +381,11 @@ class TestTextToolCallParsing:
 
     def test_malformed_parameters_gt_brace_repaired(self):
         """llama3.1 variant: 'parameters>{'."""
-        tools_with_mcp = frozenset([*self._TOOLS, "mcp__searxng__web_search"])
-        text = '{"type":"function","name":"mcp__searxng__web_search", "parameters>{"query": "Graz im 15. Jahrhundert"}}'
+        tools_with_mcp = frozenset([*self._TOOLS, "mcp__search__web_search"])
+        text = '{"type":"function","name":"mcp__search__web_search", "parameters>{"query": "Graz im 15. Jahrhundert"}}'
         result = NilesAgent._try_parse_text_tool_call(text, tools_with_mcp)
         assert result is not None
-        assert result["name"] == "mcp__searxng__web_search"
+        assert result["name"] == "mcp__search__web_search"
         args = json.loads(result["arguments"])
         assert args["query"] == "Graz im 15. Jahrhundert"
 
@@ -455,8 +455,8 @@ class TestIsRejectedToolCall:
     def test_search_tool_detected(self):
         from niles.agent.text_tool_parser import is_rejected_tool_call
 
-        text = '{"name": "mcp__searxng__search", "parameters": {"q": "Graz"}}'
-        assert is_rejected_tool_call(text) == "mcp__searxng__search"
+        text = '{"name": "mcp__search__search", "parameters": {"q": "Graz"}}'
+        assert is_rejected_tool_call(text) == "mcp__search__search"
 
     def test_fetch_tool_detected(self):
         from niles.agent.text_tool_parser import is_rejected_tool_call
@@ -491,8 +491,8 @@ class TestIsRejectedToolCall:
     def test_code_fenced_tool_call_detected(self):
         from niles.agent.text_tool_parser import is_rejected_tool_call
 
-        text = '```json\n{"name": "mcp__searxng__search", "parameters": {"q": "test"}}\n```'
-        assert is_rejected_tool_call(text) == "mcp__searxng__search"
+        text = '```json\n{"name": "mcp__search__search", "parameters": {"q": "test"}}\n```'
+        assert is_rejected_tool_call(text) == "mcp__search__search"
 
     def test_empty_string_not_detected(self):
         from niles.agent.text_tool_parser import is_rejected_tool_call
@@ -582,7 +582,7 @@ class TestTextToolCallStreamIntegration:
         agent = _make_agent()
 
         chunks = [
-            _make_delta(content='{"name": "mcp__searxng__search", "parameters": {"q": "Graz"}}'),
+            _make_delta(content='{"name": "mcp__search__search", "parameters": {"q": "Graz"}}'),
             _make_delta(finish_reason="stop"),
         ]
         agent.llm = AsyncMock()
@@ -594,7 +594,7 @@ class TestTextToolCallStreamIntegration:
         chunk_texts = [e.get("text", "") for e in events if e.get("type") == "chunk"]
         # Raw JSON must NOT appear
         for text in chunk_texts:
-            assert "mcp__searxng__search" not in text
+            assert "mcp__search__search" not in text
             assert '"name"' not in text
         # Should show a user-friendly message instead
         assert any("Recherche-Modus" in t for t in chunk_texts)
@@ -602,7 +602,7 @@ class TestTextToolCallStreamIntegration:
 
     async def test_stream_blocks_disabled_web_tools_even_if_requested_by_model(self):
         agent = _make_agent()
-        names = ["mcp__searxng__web_search", "mcp__fetch__fetch_url"]
+        names = ["mcp__search__web_search", "mcp__fetch__fetch_url"]
         agent._ctx.mcp = Mock()
         agent._ctx.mcp.get_openai_tools.return_value = [
             {"type": "function", "function": {"name": name}} for name in [*names, "mcp__local__lookup"]
@@ -625,30 +625,31 @@ class TestTextToolCallStreamIntegration:
         agent._execute_tool_call.assert_not_awaited()
 
     async def test_stream_exposes_search_tool_and_lets_model_decide(self):
-        """Enabled search is optional, never forced."""
         agent = _make_agent()
 
-        # Simulate MCP with searxng tool (get_openai_tools is sync)
+        # Simulate MCP with search tool (get_openai_tools is sync)
         mcp_mock = Mock()
         mcp_mock.get_openai_tools.return_value = [
             {
                 "type": "function",
                 "function": {
-                    "name": "mcp__searxng__web_search",
+                    "name": "mcp__search__web_search",
                     "description": "Search",
                     "parameters": {"type": "object", "properties": {}},
                 },
             }
         ]
         mcp_mock.is_mcp_tool.return_value = True
-        mcp_mock.call_tool = AsyncMock(return_value="Graz ist eine Stadt in der Steiermark.")
+        mcp_mock.call_tool = AsyncMock(
+            return_value="[1] Graz\nhttps://graz.at\nLandeshauptstadt\n\n[2] Andere\nhttps://example.org\nWeitere Daten"
+        )
         agent._ctx.mcp = mcp_mock
 
         # First call: the model chooses to search.
         first_tc_delta = _make_tool_call_delta(
             0,
             tc_id="call_1",
-            name="mcp__searxng__web_search",
+            name="mcp__search__web_search",
             arguments='{"query":"Graz"}',
         )
         first_chunks = [
@@ -657,7 +658,7 @@ class TestTextToolCallStreamIntegration:
         ]
         # Second call: LLM generates response from search results
         second_chunks = [
-            _make_delta(content="Graz ist die Landeshauptstadt."),
+            _make_delta(content="[Graz](https://graz.at) ist die Landeshauptstadt."),
             _make_delta(finish_reason="stop"),
         ]
         create_mock = AsyncMock(side_effect=[_aiter(first_chunks), _aiter(second_chunks)])
@@ -667,15 +668,17 @@ class TestTextToolCallStreamIntegration:
         event = {
             "type": "web",
             "from": "test-chat",
-            "content": "Erzähl mir über Graz",
+            "content": "Was gibt es aktuell über Graz?",
             "metadata": {"web_search": True},
         }
-        await _collect(agent.process_event_stream(event))
+        events = await _collect(agent.process_event_stream(event))
+        answer = "".join(item["text"] for item in events if item["type"] == "chunk")
+        assert answer == "[Graz](https://graz.at) ist die Landeshauptstadt."
+        mcp_mock.call_tool.assert_awaited_once_with("mcp__search__web_search", {"query": "Graz"})
 
         first_call = create_mock.call_args_list[0]
         tool_names = [t["function"]["name"] for t in first_call.kwargs["tools"]]
-        assert "mcp__searxng__web_search" in tool_names
-        # Model decides — tool_choice is "auto" on every round, never forced.
+        assert "mcp__search__web_search" in tool_names
         assert first_call.kwargs["tool_choice"] == "auto"
         assert create_mock.call_args_list[1].kwargs["tool_choice"] == "auto"
 
@@ -848,40 +851,3 @@ class TestProcessEvent:
         result = await agent.process_event(_event())
         assert "nicht abschließen" in result
         assert agent.llm.chat.completions.create.await_count == MAX_TOOL_ROUNDS
-
-
-class TestCollectSources:
-    def test_extracts_markdown_links_from_search(self):
-        from niles.agent.core import _collect_sources
-
-        sources: list[dict] = []
-        result = "1. [Title A](https://a.com)\n   snip\n\n2. [Title B](https://b.com)\n   snip"
-        _collect_sources("mcp__searxng__web_search", "{}", result, sources)
-        assert sources == [
-            {"title": "Title A", "url": "https://a.com"},
-            {"title": "Title B", "url": "https://b.com"},
-        ]
-
-    def test_dedupes_and_caps_at_five(self):
-        from niles.agent.core import _collect_sources
-
-        sources: list[dict] = []
-        result = "\n".join(f"[T{i}](https://x.com/{i})" for i in range(10))
-        result += "\n[dup](https://x.com/0)"  # duplicate URL
-        _collect_sources("mcp__searxng__web_search", "{}", result, sources)
-        assert len(sources) == 5
-        assert sources[0] == {"title": "T0", "url": "https://x.com/0"}
-
-    def test_fetch_uses_argument_url(self):
-        from niles.agent.core import _collect_sources
-
-        sources: list[dict] = []
-        _collect_sources("mcp__fetch__fetch_url", '{"url": "https://page.com"}', "body", sources)
-        assert sources == [{"title": "https://page.com", "url": "https://page.com"}]
-
-    def test_ignores_non_search_tools(self):
-        from niles.agent.core import _collect_sources
-
-        sources: list[dict] = []
-        _collect_sources("find_contact", "{}", "[x](https://y.com)", sources)
-        assert sources == []

@@ -11,6 +11,16 @@ from tests.helpers import make_test_settings
 
 
 class TestSettingsActionUpdate:
+    async def test_search_requires_configured_key_before_persisting(self):
+        store = AsyncMock()
+        action = SettingsAction(store, http_client=AsyncMock())
+        settings = make_test_settings(brave_search_api_key="")
+        with pytest.raises(ValueError, match="BRAVE_SEARCH_API_KEY"):
+            await action.update("feature_search", "true", settings)
+        store.set.assert_not_awaited()
+        await action.update("feature_search", "false", settings)
+        store.set.assert_awaited_once_with("feature_search", False)
+
     @pytest.mark.asyncio
     async def test_update_text_setting(self):
         store = AsyncMock()

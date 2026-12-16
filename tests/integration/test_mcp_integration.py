@@ -1,9 +1,9 @@
-"""Integration tests for MCP tools (weather, fetch, searxng)."""
+"""Integration tests for MCP tools (weather, fetch, Brave Search)."""
+
+import os
 
 import httpx
 import pytest
-
-from .conftest import SEARXNG_URL
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -58,13 +58,13 @@ class TestFetchMCP:
         assert "nicht erlaubt" in result or "Fehler" in result or "error" in result.lower()
 
 
-class TestSearXNG:
-    async def test_search(self, searxng_available):
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(
-                f"{SEARXNG_URL}/search",
-                params={"q": "test", "format": "json"},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            assert "results" in data
+class TestBraveSearch:
+    @pytest.mark.skipif(
+        os.getenv("RUN_BRAVE_SEARCH_TEST") != "1" or not os.getenv("BRAVE_SEARCH_API_KEY"),
+        reason="Opt in to one billable Brave call and configure the API key",
+    )
+    async def test_search(self):
+        from niles.mcp.search.server import web_search
+
+        result = await web_search("Python programming language")
+        assert "https://" in result

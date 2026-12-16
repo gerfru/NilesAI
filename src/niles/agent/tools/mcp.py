@@ -45,7 +45,7 @@ async def handle_mcp_tool(name: str, args: dict, ctx: ToolContext) -> dict:
             logger.warning("SSRF blocked: fetch tool called with internal URL %r", url)
             return {"error": "URL nicht erreichbar: interne Netzwerkadressen sind nicht erlaubt."}
 
-    # Global MCP tools (weather, searxng, fetch, etc.)
+    # Global MCP tools (weather, search, fetch, etc.)
     if ctx.mcp and ctx.mcp.is_mcp_tool(name):
         try:
             result_text = await ctx.mcp.call_tool(name, args)

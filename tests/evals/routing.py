@@ -22,7 +22,7 @@ from niles.mcp.weather.server import mcp as weather
 
 from .agent import make_eval_agent
 
-SEARCH = "mcp__searxng__web_search"
+SEARCH = "mcp__search__web_search"
 FETCH = "mcp__fetch__fetch_url"
 CASES = json.loads(Path(__file__).with_name("routing.json").read_text(encoding="utf-8"))
 
@@ -37,7 +37,7 @@ async def make_agent() -> NilesAgent:
     manager = Mock(spec=MCPManager)
     manager.get_openai_tools.return_value = [
         _mcp_tool_to_openai(f"mcp__{name}__{tool.name}", tool)
-        for name, server in (("weather", weather), ("searxng", search), ("fetch", fetch))
+        for name, server in (("weather", weather), ("search", search), ("fetch", fetch))
         for tool in await server.list_tools()
     ]
     agent._ctx.mcp = manager

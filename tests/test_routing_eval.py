@@ -14,7 +14,7 @@ from tests.test_core import _aiter, _make_agent, _make_delta, _make_tool_call_de
         ("off", "Ich kann das nicht überprüfen.", [], True, []),
         ("off", "", [SEARCH, FETCH], False, [SEARCH, FETCH]),
         ("off", '{"name":"mcp__fetch__fetch_url","parameters":{}}', [], False, [FETCH]),
-        ("on", '{"name":"mcp__searxng__web_search","parameters":{"query":"Graz"}}', [], True, []),
+        ("on", '{"name":"mcp__search__web_search","parameters":{"query":"Graz"}}', [], True, []),
         ("on", "", [SEARCH], True, []),
         ("on", "", [SEARCH, "find_contact"], False, []),
         ("off", "", [], False, []),

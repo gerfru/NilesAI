@@ -120,7 +120,7 @@ class MCPManager:
         # Merge with current process env so subprocess inherits PYTHONPATH etc.
         if env_config:
             env = {
-                **os.environ,
+                **{k: v for k, v in os.environ.items() if k != "BRAVE_SEARCH_API_KEY"},
                 **{k: _expand_env(str(v)) for k, v in env_config.items()},
             }
         else:

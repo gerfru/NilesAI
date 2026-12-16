@@ -92,9 +92,9 @@ class TestRepairCounter:
         from niles.agent.text_tool_parser import parse_json_tool_call
         from niles.metrics import LLM_TOOL_REPAIRS
 
-        known = frozenset({"mcp__searxng__web_search"})
+        known = frozenset({"mcp__search__web_search"})
         before = LLM_TOOL_REPAIRS.labels(stage="fuzzy")._value.get()
         # Wrong-but-unique MCP name → fuzzy correction
-        parse_json_tool_call('{"name": "mcp__searxng__search", "parameters": {}}', known)
+        parse_json_tool_call('{"name": "mcp__search__search", "parameters": {}}', known)
         after = LLM_TOOL_REPAIRS.labels(stage="fuzzy")._value.get()
         assert after > before

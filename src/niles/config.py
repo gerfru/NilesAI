@@ -6,7 +6,7 @@ import hmac
 import logging
 import secrets
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -115,9 +115,9 @@ class Settings(BaseSettings):
     # Empty = disabled; rate limiter uses direct connection IP.
     trusted_proxy: str = ""
 
-    # Web Search (SearXNG)
+    # Web Search (Brave)
     feature_search: bool = False
-    searxng_url: str = "http://searxng:8080"
+    brave_search_api_key: SecretStr = SecretStr("")
 
     # Notion RAG (Knowledge Base)
     notion_token: str = ""
@@ -175,6 +175,13 @@ class Settings(BaseSettings):
         "env_file_encoding": "utf-8",
         "extra": "ignore",
     }
+
+
+def require_search_key(settings: Settings) -> str:
+    key = settings.brave_search_api_key.get_secret_value().strip()
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError("Für die Websuche muss BRAVE_SEARCH_API_KEY in der Umgebung gesetzt sein.")
+    return key
 
 
 def apply_overrides(settings: Settings, overrides: dict) -> Settings:

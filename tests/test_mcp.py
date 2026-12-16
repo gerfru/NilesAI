@@ -85,7 +85,7 @@ class TestMCPToolToOpenAI:
 @pytest.mark.asyncio
 async def test_real_mcp_stdio_roundtrip(tmp_path, monkeypatch):
     """Exercise the installed MCP SDK end-to-end, not mocked protocol objects."""
-    monkeypatch.delenv("SEARXNG_URL", raising=False)
+    monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     config = tmp_path / "mcp.yaml"
     config.write_text(
         f"servers:\n  search:\n    command: {sys.executable}\n    args: ['-m', 'niles.mcp.search']\n",
@@ -99,7 +99,7 @@ async def test_real_mcp_stdio_roundtrip(tmp_path, monkeypatch):
         tools = manager.get_openai_tools()
         assert any(tool["function"]["name"] == tool_name for tool in tools)
         result = await manager.call_tool(tool_name, {"query": "test"})
-        assert "SEARXNG_URL nicht konfiguriert" in result
+        assert "BRAVE_SEARCH_API_KEY nicht konfiguriert" in result
     finally:
         await manager.stop_all()
 
@@ -158,8 +158,8 @@ class TestSimplifySchema:
         result = _simplify_schema(schema)
         assert result == schema
 
-    def test_real_searxng_schema(self):
-        """Full SearXNG-style schema is simplified correctly."""
+    def test_complex_search_schema(self):
+        """Full search tool schema is simplified correctly."""
         schema = {
             "type": "object",
             "properties": {
@@ -213,7 +213,7 @@ class TestCoerceArguments:
         assert _coerce_arguments({"query": "Geschichte Graz"}) == {"query": "Geschichte Graz"}
 
     def test_mixed_types(self):
-        """Real-world example from llama3.1 searxng call."""
+        """Real-world example from llama3.1 search call."""
         args = {
             "query": "Geschichte von Graz",
             "categories": "['general', 'history']",

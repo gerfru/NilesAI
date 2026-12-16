@@ -181,35 +181,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # SearXNG (Privacy-focused meta search engine) — activate via --profile search
-  searxng:
-    image: searxng/searxng@sha256:b36af7984b87191b595bc5301418ed6432c047668a4547ab531a7439b816fac3  # 2025.5.10-1b787ed35
-    container_name: niles_searxng
-    restart: unless-stopped
-    security_opt:
-      - "no-new-privileges:true"
-    environment:
-      - SEARXNG_BASE_URL=http://searxng:8080/
-      # Required: generate with `openssl rand -hex 32` and set in .env.
-      - SEARXNG_SECRET_KEY=${SEARXNG_SECRET_KEY:?SEARXNG_SECRET_KEY must be set (openssl rand -hex 32)}
-    volumes:
-      - searxng_data:/etc/searxng
-      - ../config/searxng/settings.yml:/etc/searxng/settings.yml:ro
-    networks:
-      - niles_network
-    profiles:
-      - search
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
   # Langfuse (LLM Tracing, opt-in) — activate with: docker compose --profile langfuse up -d
   # Access: http://localhost:3000  |  Credentials: set via LANGFUSE_* env vars
   langfuse:
@@ -296,7 +267,7 @@ services:
       - BRIEFING_CHANNEL=${BRIEFING_CHANNEL:-whatsapp}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FEATURE_SEARCH=${FEATURE_SEARCH:-false}
-      - SEARXNG_URL=${SEARXNG_URL:-http://searxng:8080}
+      - BRAVE_SEARCH_API_KEY=${BRAVE_SEARCH_API_KEY:-}
       - FEATURE_NOTION=${FEATURE_NOTION:-false}
       - NOTION_TOKEN=${NOTION_TOKEN:-}
       - NOTION_SYNC_INTERVAL=${NOTION_SYNC_INTERVAL:-30}
@@ -416,7 +387,6 @@ volumes:
   evolution_instances:
   vikunja_files:
   signal_cli_config:
-  searxng_data:
   niles_prometheus_data:
 
 networks:

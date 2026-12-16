@@ -38,7 +38,6 @@ class TestEditableWhitelist:
             "weather_longitude",
             "weather_location_name",
             "feature_search",
-            "searxng_url",
             "notion_token",
             "notion_sync_interval",
             "notion_embedding_model",
@@ -52,6 +51,7 @@ class TestEditableWhitelist:
     def test_does_not_contain_credentials(self):
         """Infrastructure credentials that must never be runtime-editable."""
         forbidden = {
+            "brave_search_api_key",
             "postgres_password",
             "evolution_api_key",
             "niles_api_key",
@@ -211,7 +211,7 @@ class TestSettingsStoreEncryption:
 
 
 class TestURLValidation:
-    """Test URL scheme validation for searxng_url and llm_base_url."""
+    """Test URL scheme validation for llm_base_url."""
 
     @pytest.fixture
     def store(self):
@@ -241,7 +241,3 @@ class TestURLValidation:
 
     async def test_llm_base_url_accepts_https(self, store):
         await store.set("llm_base_url", "https://api.openai.com/v1")
-
-    async def test_searxng_url_rejects_invalid_scheme(self, store):
-        with pytest.raises(ValueError, match="must be http:// or https://"):
-            await store.set("searxng_url", "ftp://searxng:8080")

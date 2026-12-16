@@ -104,7 +104,7 @@ def parse_json_tool_call(
         return {"name": name, "arguments": json.dumps(params, ensure_ascii=False)}
 
     # Fuzzy match for MCP tools: LLMs often hallucinate slightly wrong names
-    # (e.g. "mcp__searxng__search" instead of "mcp__searxng__web_search").
+    # (e.g. "mcp__search__search" instead of "mcp__search__web_search").
     # If there is exactly one known tool from the same MCP server, use it.
     if name.startswith("mcp__"):
         parts = name.split("__", 2)
