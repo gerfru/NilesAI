@@ -103,11 +103,7 @@ async def _fetch_open_meteo(params: dict) -> dict:
 
 @mcp.tool()
 async def get_current_weather() -> str:
-    """Aktuelles Wetter am konfigurierten Standort abrufen.
-
-    Liefert Temperatur, gefuehlte Temperatur, Luftfeuchtigkeit,
-    Wetterlage und Wind.
-    """
+    """Aktuelles Wetter am konfigurierten Ort."""
     try:
         lat, lon, tz = _get_config()
     except ValueError as e:
@@ -162,11 +158,7 @@ async def get_current_weather() -> str:
 
 @mcp.tool()
 async def get_forecast(days: int = 3) -> str:
-    """Wettervorhersage fuer die naechsten Tage abrufen.
-
-    Args:
-        days: Anzahl der Vorhersagetage (1-7, Standard: 3)
-    """
+    """Wettervorhersage am konfigurierten Ort (1–7 Tage)."""
     days = max(1, min(7, days))
 
     try:

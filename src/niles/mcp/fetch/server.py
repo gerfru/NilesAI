@@ -165,18 +165,7 @@ async def _fetch_with_redirects(
 
 @mcp.tool()
 async def fetch_url(url: str, max_chars: int = 0) -> str:
-    """Ruft den Textinhalt einer Webseite ab.
-
-    Laedt die URL herunter, extrahiert den Haupttext (ohne Navigation,
-    Werbung, Footer) und gibt ihn als reinen Text zurueck.
-
-    Args:
-        url: Die vollstaendige URL der Webseite (https://...)
-        max_chars: Maximale Anzahl Zeichen (0 = Standard aus Konfiguration)
-
-    Returns:
-        Extrahierter Textinhalt der Seite, oder Fehlermeldung.
-    """
+    """Liest bei Bedarf den Seitentext einer vollständigen öffentlichen URL."""
     config_max, timeout, user_agent = _get_config()
     if max_chars <= 0:
         max_chars = config_max

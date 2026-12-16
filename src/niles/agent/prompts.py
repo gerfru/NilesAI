@@ -35,17 +35,30 @@ def wrap_untrusted(source: str, text: str) -> str:
 
 def load_system_prompt(path: str | None = None) -> str:
     """Load base system prompt from soul.md file."""
-    if path is None:
-        # Default: config/soul.md relative to project root
-        resolved = Path(__file__).parent.parent.parent.parent / "config" / "soul.md"
-    else:
+    if path is not None:
         resolved = Path(path)
+    else:
+        # Same working-directory convention as config/mcp_servers.yaml in Docker.
+        resolved = Path("config/soul.md")
+        if not resolved.is_file():
+            resolved = Path(__file__).resolve().parents[3] / "config" / "soul.md"
 
     try:
-        return resolved.read_text(encoding="utf-8")
+        prompt = resolved.read_text(encoding="utf-8")
+        logger.info("Loaded system prompt from %s", resolved.resolve())
+        return prompt
     except FileNotFoundError:
         logger.warning("soul.md not found at %s, using default prompt", resolved)
         return _DEFAULT_PROMPT
+
+
+def local_now(timezone: str) -> datetime:
+    try:
+        tz = ZoneInfo(timezone)
+    except KeyError, ValueError:
+        logger.warning("Invalid timezone '%s', falling back to Europe/Vienna", timezone)
+        tz = ZoneInfo("Europe/Vienna")
+    return datetime.now(tz)
 
 
 def build_system_prompt(
@@ -55,13 +68,8 @@ def build_system_prompt(
     calendar_sources: list[str] | None = None,
 ) -> str:
     """Build full system prompt with current datetime and memory context."""
-    try:
-        tz = ZoneInfo(timezone)
-    except KeyError, ValueError:
-        logger.warning("Invalid timezone '%s', falling back to Europe/Vienna", timezone)
-        timezone = "Europe/Vienna"
-        tz = ZoneInfo(timezone)
-    now = datetime.now(tz)
+    now = local_now(timezone)
+    timezone = str(now.tzinfo)
     weekdays_de = [
         "Montag",
         "Dienstag",
@@ -73,19 +81,15 @@ def build_system_prompt(
     ]
     weekday = weekdays_de[now.weekday()]
 
-    time_section = (
-        "\n\n## Aktuelle Zeit\n"
-        f"Heute ist {weekday}, der {now.strftime('%d.%m.%Y')}. "
-        f"Es ist {now.strftime('%H:%M')} Uhr ({timezone})."
-    )
+    time_section = f"\nHeute ist {weekday} {now:%d.%m.%Y %H:%M} ({timezone})."
 
     # Add upcoming 7 days so the LLM doesn't have to calculate weekday→date
     upcoming_lines = []
     for i in range(1, 8):
         day = now + timedelta(days=i)
         day_name = weekdays_de[day.weekday()]
-        upcoming_lines.append(f"- {day_name}: {day.strftime('%d.%m.%Y')}")
-    time_section += "\n\nKommende Tage:\n" + "\n".join(upcoming_lines)
+        upcoming_lines.append(f"{day_name} {day:%d.%m.%Y}")
+    time_section += "\nKommende Tage: " + ", ".join(upcoming_lines)
 
     prompt = base_prompt + time_section
 
@@ -138,11 +142,7 @@ def build_notion_rag_prompt(
     Excludes tool instructions, calendar sources, and upcoming days
     to maximise token budget for RAG context chunks.
     """
-    try:
-        tz = ZoneInfo(timezone)
-    except KeyError, ValueError:
-        tz = ZoneInfo("Europe/Vienna")
-    now = datetime.now(tz)
+    now = local_now(timezone)
     weekdays_de = [
         "Montag",
         "Dienstag",
