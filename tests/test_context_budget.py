@@ -1,9 +1,13 @@
 """Tests for the context-window budget (W9): history trim, num_ctx, MCP cap."""
 
+import json
 from unittest.mock import AsyncMock, Mock, patch
 
-from niles.agent.context import ContextBuilder
+import pytest
+
+from niles.agent.context import WEB_SEARCH, ContextBuilder, WebContextFull
 from niles.agent.core import NilesAgent
+from niles.agent.prompts import wrap_untrusted
 from niles.config import Settings
 from niles.tokens import count_tokens
 
@@ -57,6 +61,58 @@ class TestHistoryBudget:
 
         non_system = [m for m in messages if m["role"] != "system"]
         assert len(non_system) - 1 == 5
+
+
+class TestWebBudget:
+    def _turn(self, args):
+        call = {"id": "s", "function": {"name": WEB_SEARCH, "arguments": json.dumps(args)}}
+        result = wrap_untrusted("web", 'Tabelle "Zeile"\n' * 900)
+        return [
+            {"role": "system", "content": "Privater Kontext"},
+            {"role": "user", "content": "Frage"},
+            {"role": "assistant", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "s", "content": json.dumps({"result": result})},
+        ]
+
+    @pytest.mark.parametrize("args", [{}, {"follow_up": False}, {"follow_up": "unknown"}, {"follow_up": "find_event"}])
+    def test_unclear_or_follow_up_preserves_tools_and_limits_serialized_results(self, args):
+        ctx = _ctx(_settings(llm_num_ctx=4096))
+        messages = self._turn(args)
+        tools = [{"function": {"name": WEB_SEARCH}}]
+        prompt, offered, limit = ctx.prepare_web_round(messages, tools)
+        assert offered == tools
+        assert prompt[0]["content"].startswith(messages[0]["content"])
+        assert prompt[1] == messages[1]
+        assert "follow_up" not in prompt[2]["tool_calls"][0]["function"]["arguments"]
+        assert prompt[3]["tool_call_id"] == prompt[2]["tool_calls"][0]["id"]
+        assert "[truncated]" not in messages[-1]["content"]
+        assert count_tokens(json.dumps([*prompt, tools], ensure_ascii=False)) + limit + 256 <= 4096
+
+    def test_multiple_tools_prevent_compact_answer(self):
+        ctx = _ctx(_settings())
+        messages = self._turn({"follow_up": "none"})
+        messages[2]["tool_calls"].append({"id": "c", "function": {"name": "find_contact"}})
+        messages.append({"role": "tool", "tool_call_id": "c", "content": "{}"})
+        tools = [{"function": {"name": "find_contact"}}]
+        prompt, offered, _ = ctx.prepare_web_round(messages, tools)
+        assert offered == tools and prompt[-1] == messages[-1]
+
+    def test_recent_history_only_kept_for_continuation(self):
+        ctx = _ctx(_settings(llm_num_ctx=4096))
+        for hint in ("none", "unknown"):
+            messages = self._turn({"follow_up": hint})
+            messages.insert(1, {"role": "user", "content": "Empfänger ist Anna."})
+            messages[-1]["content"] = json.dumps({"result": wrap_untrusted("web", "Quelle")})
+            prompt, _, _ = ctx.prepare_web_round(messages, [{"function": {"name": WEB_SEARCH}}])
+            assert ("Anna" in str(prompt)) == (hint == "unknown")
+            assert ("Privater Kontext" in str(prompt)) == (hint == "unknown")
+
+    def test_no_space_for_evidence_stops_instead_of_dropping_the_question(self):
+        ctx = _ctx(_settings(llm_num_ctx=1024))
+        messages = self._turn({"follow_up": "none"})
+        messages[1]["content"] = "Frage " * 2000
+        with pytest.raises(WebContextFull):
+            ctx.prepare_web_round(messages, [])
 
 
 class TestNumCtx:

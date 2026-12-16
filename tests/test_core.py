@@ -633,7 +633,7 @@ class TestTextToolCallStreamIntegration:
         assert "mcp__local__lookup" in offered
         agent._execute_tool_call.assert_not_awaited()
 
-    async def test_stream_exposes_search_tool_and_lets_model_decide(self):
+    async def test_stream_search_only_uses_compact_answer_without_tools(self):
         agent = _make_agent()
 
         # Simulate MCP with search tool (get_openai_tools is sync)
@@ -659,7 +659,7 @@ class TestTextToolCallStreamIntegration:
             0,
             tc_id="call_1",
             name="mcp__search__web_search",
-            arguments='{"query":"Graz"}',
+            arguments='{"query":"Graz","follow_up":"none"}',
         )
         first_chunks = [
             _make_delta(tool_calls=[first_tc_delta]),
@@ -689,7 +689,33 @@ class TestTextToolCallStreamIntegration:
         tool_names = [t["function"]["name"] for t in first_call.kwargs["tools"]]
         assert "mcp__search__web_search" in tool_names
         assert first_call.kwargs["tool_choice"] == "auto"
-        assert create_mock.call_args_list[1].kwargs["tool_choice"] == "auto"
+        second = create_mock.call_args_list[1].kwargs
+        assert second["tools"] is None and second["tool_choice"] is None
+        assert second["max_tokens"] == 512
+        assert [m["role"] for m in second["messages"]] == ["system", "user"]
+        assert event["content"] in second["messages"][1]["content"]
+        assert "https://graz.at" in second["messages"][1]["content"]
+        assert "system prompt" not in second["messages"][0]["content"]
+        assert "follow_up" not in mcp_mock.get_openai_tools.return_value[0]["function"]["parameters"]["properties"]
+
+    async def test_stream_compact_answer_blocks_text_tool_call(self):
+        agent = _make_agent()
+        search = "mcp__search__web_search"
+        manager = Mock()
+        manager.get_openai_tools.return_value = [{"function": {"name": search}}]
+        manager.call_tool = AsyncMock(return_value="Webdaten")
+        agent._ctx.mcp = manager
+        call = _make_tool_call_delta(0, tc_id="s", name=search, arguments='{"query":"Graz","follow_up":"none"}')
+        agent.llm.chat.completions.create = AsyncMock(
+            side_effect=[
+                _aiter([_make_delta(tool_calls=[call]), _make_delta(finish_reason="tool_calls")]),
+                _aiter([_make_delta(content='{"name":"remember","parameters":{}}'), _make_delta(finish_reason="stop")]),
+            ]
+        )
+        events = await _collect(agent.process_event_stream(_event("Neuigkeiten aus Graz?")))
+        answer = "".join(item["text"] for item in events if item["type"] == "chunk")
+        assert "keine abschließende Antwort" in answer and "remember" not in answer
+        agent.memory.set.assert_not_called()
 
 
 class TestFindEventGuard:
@@ -789,6 +815,44 @@ def _event(content="hallo", **md):
 
 class TestProcessEvent:
     """Unit tests for NilesAgent.process_event (non-streaming source path)."""
+
+    async def test_web_follow_up_keeps_tools_without_executing_the_hint(self):
+        agent = _make_agent()
+        search = "mcp__search__web_search"
+        manager = Mock()
+        manager.get_openai_tools.return_value = [{"function": {"name": search}}]
+        manager.call_tool = AsyncMock(return_value="Titel\nhttps://example.org\n" + "Text " * 2800)
+        agent._ctx.mcp = manager
+        request = {"name": search, "parameters": {"query": "Graz", "follow_up": "send_whatsapp"}}
+        create = AsyncMock(side_effect=[_make_response(json.dumps(request)), _make_response("Kontakt fehlt.")])
+        agent.llm.chat.completions.create = create
+        answer = await agent.process_event(_event("Suche Graz und schick es Anna per WhatsApp."))
+        assert answer == "Kontakt fehlt."
+        manager.call_tool.assert_awaited_once_with(search, {"query": "Graz"})
+        second = create.call_args_list[1].kwargs
+        assert "send_whatsapp" in {t["function"]["name"] for t in second["tools"]}
+        assert second["tool_choice"] == "auto"
+        tool_message = next(m for m in second["messages"] if m["role"] == "tool")
+        evidence = json.loads(tool_message["content"])["result"]
+        assert evidence.endswith("[truncated]\n</untrusted_external_content>")
+
+    async def test_compact_web_answer_cannot_dispatch_an_unexpected_tool(self):
+        agent = _make_agent()
+        search = "mcp__search__web_search"
+        manager = Mock()
+        manager.get_openai_tools.return_value = [{"function": {"name": search}}]
+        manager.call_tool = AsyncMock(return_value="Webdaten")
+        agent._ctx.mcp = manager
+        request = {"name": search, "parameters": {"query": "Graz", "follow_up": "none"}}
+        call = SimpleNamespace(id="t2", function=SimpleNamespace(name="remember", arguments="{}"))
+        agent.llm.chat.completions.create = AsyncMock(
+            side_effect=[
+                _make_response(json.dumps(request)),
+                _make_response(tool_calls=[call], finish_reason="tool_calls"),
+            ]
+        )
+        assert "keine abschließende Antwort" in await agent.process_event(_event("Was gibt es Neues in Graz?"))
+        agent.memory.set.assert_not_called()
 
     async def test_interception_bypasses_llm(self):
         agent = _make_agent()

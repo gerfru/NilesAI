@@ -412,7 +412,7 @@ class Settings(BaseSettings):
     llm_temperature_chat: float = 0.3  # temperature for pure chat (no tools)
     llm_max_tokens: int = 4096  # max completion tokens per LLM call
     llm_timeout: float = 120.0  # max seconds per LLM request
-    llm_num_ctx: int = 8192  # Ollama context window (input+output)
+    llm_num_ctx: int = 4096  # Ollama context window (input+output)
     mcp_max_result_tokens: int = 3000  # cap a single MCP tool result (approx. tokens)
     # PostgreSQL
     postgres_host: str = "evolution_postgres"
@@ -1325,7 +1325,7 @@ Pydantic Settings (`src/niles/config.py`) loads values from `.env` and environme
 | `llm_temperature_chat` | `0.3` | `LLM_TEMPERATURE_CHAT` | No |
 | `llm_max_tokens` | `4096` | `LLM_MAX_TOKENS` | No |
 | `llm_timeout` | `120.0` | `LLM_TIMEOUT` | No |
-| `llm_num_ctx` | `8192` | `LLM_NUM_CTX` | No |
+| `llm_num_ctx` | `4096` | `LLM_NUM_CTX` | No |
 | `mcp_max_result_tokens` | `3000` | `MCP_MAX_RESULT_TOKENS` | No |
 | `langfuse_host` | `""` | `LANGFUSE_HOST` | No |
 | `langfuse_public_key` | `""` | `LANGFUSE_PUBLIC_KEY` | No |

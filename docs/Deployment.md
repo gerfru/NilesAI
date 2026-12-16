@@ -545,6 +545,8 @@ Niles can search the web and read web pages via two MCP tools.
 
 ### Web Search (Brave LLM Context API)
 
+The model marks a standalone lookup with `follow_up: "none"`. Only a single such search switches to a short answer using the question, date and sources, without tools or private history. Missing or uncertain hints, additional actions and multiple calls keep the enabled tools available. The hint never executes an action and is not sent to Brave. Web passages are shortened as needed to reserve up to 512 response tokens and a 256-token safety margin.
+
 Niles sends model-generated search terms to the external [Brave LLM Context API](https://api-dashboard.search.brave.com/documentation/services/llm-context). The API subscription must include `llm_context`. Requests may incur charges. Only use search for public information. Each search returns extracted passages (target: 2,048 tokens). The model can request additional searches or individual pages, but neither happens automatically.
 
 1. Set `BRAVE_SEARCH_API_KEY` and `FEATURE_SEARCH=true` in your local `.env`. Do not put the key in chat or version control. Search is off by default. A saved admin setting takes precedence over the environment flag. If search is enabled, startup requires the key.
@@ -1104,7 +1106,8 @@ For the full stack, use the homelab-gateway wiring above.
 | `LLM_MODEL` | `llama3.1:8b` | Ollama model |
 | `LLM_TEMPERATURE_TOOLS` | `0.35` | LLM temperature when tools are active |
 | `LLM_TEMPERATURE_CHAT` | `0.3` | LLM temperature for pure chat (no tools) |
-| `LLM_MAX_TOKENS` | `4096` | Max completion tokens per LLM call |
+| `LLM_MAX_TOKENS` | `4096` | Max completion tokens per LLM call (up to 512 after web results) |
+| `LLM_NUM_CTX` | `4096` | Input and output budget. Match the actual model window; check `ollama ps` because the OpenAI-compatible endpoint may ignore overrides. |
 | `LOG_LEVEL` | `INFO` | Log level (DEBUG, INFO, WARNING, ERROR) |
 
 **Langfuse LLM Tracing (optional, requires `--profile langfuse`):**
