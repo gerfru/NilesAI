@@ -27,6 +27,7 @@ from ..sync.manager import CalendarSourceManager
 from ..user_store import UserStore
 from ..vikunja_store import VikunjaCredentialStore
 from ..whatsapp_store import WhatsAppSessionStore
+from .citations import citation_suffix, whatsapp_citations
 from .context import WEB_SEARCH, WEB_TOOL_PREFIXES, ContextBuilder, WebContextFull
 from .prompts import load_system_prompt
 from .text_tool_parser import (
@@ -229,6 +230,8 @@ class NilesAgent:
         if name.startswith(WEB_TOOL_PREFIXES) and not any(t["function"]["name"] == name for t in all_tools):
             logger.info("Blocked unavailable web tool: %s", name)
             result = {"error": "Websuche oder Seitenabruf nicht verfügbar."}
+        elif name == "send_whatsapp":
+            result = await self._execute_tool_call(tool_call, chat_id, messages=messages)
         else:
             result = await self._execute_tool_call(tool_call, chat_id)
 
@@ -343,6 +346,11 @@ class NilesAgent:
                     full_content = ""  # Don't pass JSON as assistant content
                     # Don't save or return — fall through to tool execution below
                 else:
+                    if event.get("type") == "web" and not is_rejected_tool_call(full_content):
+                        suffix = citation_suffix(full_content, messages)
+                        if suffix and not _buffering:
+                            yield {"type": "chunk", "text": suffix}
+                        full_content += suffix
                     async for item in self._finalize_text_response(
                         chat_id,
                         full_content,
@@ -553,6 +561,8 @@ class NilesAgent:
                     return bypass
                 if action == "continue":
                     continue  # text tool call executed → next round for the answer
+                if event.get("type") == "web" and not is_rejected_tool_call(content):
+                    content += citation_suffix(content, messages)
                 return await self._finalize_event_text(chat_id, content, _history_content, event)
 
             # Append assistant message with tool calls (serialize to dict)
@@ -657,7 +667,9 @@ class NilesAgent:
             notion_retriever=getattr(self, "notion_retriever", None),
         )
 
-    async def _execute_tool_call(self, tool_call: Any, chat_id: str = "") -> dict:
+    async def _execute_tool_call(
+        self, tool_call: Any, chat_id: str = "", *, messages: list[dict] | None = None
+    ) -> dict:
         """Execute a single tool call and return the result."""
         name = tool_call.function.name
         try:
@@ -668,6 +680,8 @@ class NilesAgent:
 
         if name == WEB_SEARCH and isinstance(args, dict):
             args.pop("follow_up", None)
+        if name == "send_whatsapp" and messages and isinstance(args, dict) and isinstance(args.get("text"), str):
+            args["text"] = whatsapp_citations(args["text"], messages)
 
         # Redact: argument values may contain PII (recipients, message text, names).
         logger.info(
