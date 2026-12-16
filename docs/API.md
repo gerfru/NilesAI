@@ -809,6 +809,8 @@ Brave LLM Context. Requires `FEATURE_SEARCH=true` and `BRAVE_SEARCH_API_KEY`.
 
 **Return:** Up to five unique sources in Brave order, each with a title, URL and extracted passages. The request targets 2,048 tokens across sources; the agent separately caps MCP output.
 
+Web chat resolves numbered citations such as `[2]` to the corresponding search URL. WhatsApp can include the plain URL for a cited result from the same search or the immediately preceding web answer. Ambiguous numbers are not resolved. No additional search is needed.
+
 ### search_notion
 
 Semantic search over the Notion knowledge base (pgvector embeddings). Only available when `FEATURE_NOTION=true` and Notion is connected. Returns the most relevant passages with page title and heading context.

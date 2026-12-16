@@ -68,7 +68,7 @@ async def handle_send_whatsapp(args: dict, chat_id: str, ctx: ToolContext) -> di
         "display": f"WhatsApp an {display_to}: {text[:100]}",
         "expires_at": time.monotonic() + 300,
     }
-    preview = text[:200] + ("..." if len(text) > 200 else "")
+    preview = text if "\nQuelle [" in text or len(text) <= 200 else text[:200] + "..."
     return {
         "confirm": (
             f"Soll ich diese Nachricht senden?\nAn: {display_to}\nText: {preview}\n\nAntworte mit ja oder nein."

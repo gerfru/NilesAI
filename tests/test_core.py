@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
+from niles.agent.citations import citation_suffix, whatsapp_citations
 from niles.agent.core import MAX_TOOL_ROUNDS, NilesAgent
 from niles.agent.prompts import load_system_prompt
 from niles.config import Settings
@@ -17,6 +18,34 @@ def test_installed_agent_uses_deployed_prompt(tmp_path, monkeypatch):
     config.mkdir()
     (config / "soul.md").write_text("Deployment prompt", encoding="utf-8")
     assert load_system_prompt() == "Deployment prompt"
+
+
+def test_whatsapp_converts_copied_links_once_and_ignores_unrelated_history():
+    url = "https://example.org/report"
+    answer = f"Ergebnis [1].\n\n[Quelle 1]({url})"
+    messages = [{"role": "assistant", "content": answer}, {"role": "user", "content": "Weiterleiten"}]
+    expected = f"Ergebnis [1].\nQuelle [1]: {url}"
+    assert whatsapp_citations(answer, messages) == expected
+    assert whatsapp_citations(f"Ergebnis [1]({url}).", messages) == expected
+    assert whatsapp_citations(expected, messages) == expected
+    assert whatsapp_citations("Text [2]", messages) == "Text [2]"
+    messages.extend([{"role": "assistant", "content": "Hallo"}, {"role": "user", "content": "Senden"}])
+    assert whatsapp_citations("Text [1]", messages) == "Text [1]"
+
+
+def test_same_turn_citations_do_not_guess_between_searches():
+    call = {"id": "s", "function": {"name": "mcp__search__web_search"}}
+    data = {"result": "[1] Bericht\nhttps://example.org/report\nText"}
+    messages = [
+        {"role": "user", "content": "Suche und sende"},
+        {"role": "assistant", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "s", "content": json.dumps(data)},
+    ]
+    assert whatsapp_citations("Text [1]", messages) == "Text [1]\nQuelle [1]: https://example.org/report"
+    assert citation_suffix("Text [1](https://example.org/report)", messages) == ""
+    messages.append({"role": "assistant", "tool_calls": [{**call, "id": "other"}]})
+    assert citation_suffix("Text [1]", messages) == ""
+    assert whatsapp_citations("Text [1]", messages) == "Text [1]"
 
 
 # --- Helpers ---
@@ -716,6 +745,37 @@ class TestTextToolCallStreamIntegration:
         answer = "".join(item["text"] for item in events if item["type"] == "chunk")
         assert "keine abschließende Antwort" in answer and "remember" not in answer
         agent.memory.set.assert_not_called()
+
+    async def test_stream_citation_is_saved_and_forwarded_in_whatsapp_preview(self):
+        agent = _make_agent()
+        search = "mcp__search__web_search"
+        manager = Mock()
+        manager.get_openai_tools.return_value = [{"function": {"name": search}}]
+        url = "https://example.org/" + "bericht-" * 30
+        manager.call_tool = AsyncMock(return_value=f"[1] Andere\nhttps://other.org\nText\n\n[2] Bericht\n{url}\nText")
+        agent._ctx.mcp = manager
+        call = _make_tool_call_delta(0, tc_id="s", name=search, arguments='{"query":"Graz","follow_up":"none"}')
+        agent.llm.chat.completions.create = AsyncMock(
+            side_effect=[
+                _aiter([_make_delta(tool_calls=[call]), _make_delta(finish_reason="tool_calls")]),
+                _aiter(
+                    [_make_delta(content="Ergebnis ["), _make_delta(content="2]."), _make_delta(finish_reason="stop")]
+                ),
+            ]
+        )
+        events = await _collect(agent.process_event_stream(_event("Graz?")))
+        answer = "".join(item["text"] for item in events if item["type"] == "chunk")
+        assert answer == f"Ergebnis [2].\n\n[Quelle 2]({url})"
+        agent.history.add_message.assert_any_await("web-user-1", "assistant", answer)
+
+        agent.history.get_recent.return_value = [{"role": "assistant", "content": answer}]
+        request = {"name": "send_whatsapp", "parameters": {"to": "435000000000", "text": "Ergebnis [2]."}}
+        agent.llm.chat.completions.create = AsyncMock(return_value=_make_response(json.dumps(request)))
+        preview = await agent.process_event(_event("Sende das Ergebnis per WhatsApp."))
+        pending = agent._pending_confirmations["web-user-1"]["params"]["text"]
+        assert pending == f"Ergebnis [2].\nQuelle [2]: {url}"
+        assert pending in preview
+        agent.whatsapp.send_message.assert_not_awaited()
 
 
 class TestFindEventGuard:
