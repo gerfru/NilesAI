@@ -47,9 +47,7 @@ def format_message_transcript(
         "chat_with": contact_name,
         "count": len(messages),
         "date_range": date_range,
-        # Summarization instruction — keep in sync with:
-        # - config/soul.md "Nachrichten lesen"
-        # - tool description in core.py TOOLS
+        # Detailed summary instructions are only needed after reading a chat.
         "hinweis": (
             f"{len(messages)} Nachrichten ({date_range}). "
             "Fasse die wichtigsten Punkte zusammen: "

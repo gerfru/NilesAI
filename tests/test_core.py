@@ -7,7 +7,16 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 from niles.agent.core import MAX_TOOL_ROUNDS, NilesAgent
+from niles.agent.prompts import load_system_prompt
 from niles.config import Settings
+
+
+def test_installed_agent_uses_deployed_prompt(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "soul.md").write_text("Deployment prompt", encoding="utf-8")
+    assert load_system_prompt() == "Deployment prompt"
 
 
 # --- Helpers ---
