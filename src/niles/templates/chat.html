@@ -2,25 +2,55 @@
 {% from "macros/chat_bubble.html" import user_bubble, assistant_bubble %}
 {% block title %}Chat - Niles AI{% endblock %}
 {% block content %}
+{# Resolve the active chat's title for the main-column header (web only). #}
+{% set ns = namespace(active_title="Chat") %}
+{% for c in chats %}{% if c.chat_id == active_chat %}{% set ns.active_title = c.title %}{% endif %}{% endfor %}
 <div class="flex gap-4 h-[calc(100dvh-120px)]">
 
-    {# --- Chat Sidebar (Web-Chat only) --- #}
+    {# --- Chat Sidebar (Web-Chat only): drawer on mobile, inline on md+ --- #}
     {% if channel == "web" and not readonly %}
-    <aside class="flex w-60 shrink-0 flex-col border-r border-zinc-200 dark:border-zinc-700 pr-3">
+    <div class="chat-sidebar-backdrop" data-sidebar-backdrop aria-hidden="true"></div>
+    <aside id="chat-sidebar"
+           class="chat-sidebar flex flex-col bg-white dark:bg-zinc-900 md:bg-transparent border-r border-zinc-200 dark:border-zinc-700 p-3 md:p-0 md:pr-3 md:w-60 md:shrink-0 shadow-xl md:shadow-none"
+           aria-label="Chats">
+        <div class="flex items-center justify-between mb-2 md:hidden">
+            <span class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Chats</span>
+            <button type="button" data-sidebar-close aria-label="Chat-Liste schließen"
+                    class="w-9 h-9 flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 bg-transparent border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors duration-150">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5">
+                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
+                </svg>
+            </button>
+        </div>
         <button hx-post="/ui/api/chats"
-                class="flex items-center justify-center gap-2 w-full py-2 mb-2 text-sm font-medium rounded-lg border border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-200 bg-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors duration-150">
+                class="flex items-center justify-center gap-2 w-full py-2 mb-2 text-sm font-medium rounded-lg border border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-200 bg-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
             <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
                 <path d="M10.75 4.75a.75.75 0 00-1.5 0v4.5h-4.5a.75.75 0 000 1.5h4.5v4.5a.75.75 0 001.5 0v-4.5h4.5a.75.75 0 000-1.5h-4.5v-4.5z"/>
             </svg>
             Neuer Chat
         </button>
-        <nav aria-label="Chats" class="flex-1 overflow-y-auto thin-scrollbar">
+        <nav aria-label="Chat-Liste" class="flex-1 overflow-y-auto thin-scrollbar -mx-1 px-1">
             {% include "fragments/chat_list.html" %}
         </nav>
     </aside>
     {% endif %}
 
     <div class="flex flex-col flex-1 min-w-0">
+
+    {# --- Sidebar toggle + active-chat title (Web-Chat only) --- #}
+    {% if channel == "web" and not readonly %}
+    <div class="flex items-center gap-2 mb-2">
+        <button type="button" data-sidebar-toggle aria-controls="chat-sidebar" aria-expanded="true"
+                aria-label="Chat-Liste ein- oder ausklappen"
+                class="w-9 h-9 flex items-center justify-center shrink-0 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 bg-transparent border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors duration-150">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" class="w-5 h-5">
+                <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.25"/>
+                <line x1="7.75" y1="3.75" x2="7.75" y2="16.25"/>
+            </svg>
+        </button>
+        <h1 class="text-sm font-medium text-zinc-700 dark:text-zinc-200 truncate min-w-0">{{ ns.active_title }}</h1>
+    </div>
+    {% endif %}
 
     {# --- Channel Tabs (full-width underline) --- #}
     {% if available_channels | length > 1 %}
@@ -145,15 +175,6 @@
             </button>
         </div>
     </form>
-
-    <div class="text-center mt-2">
-        <button hx-post="/ui/api/chat/clear"
-                hx-vals='{"chat": "{{ active_chat }}"}'
-                hx-confirm="Diesen Chat wirklich loeschen?"
-                class="text-xs text-zinc-400 dark:text-zinc-500 hover:text-zinc-600 dark:hover:text-zinc-300 bg-transparent border-0 cursor-pointer transition-colors duration-150">
-            Chat loeschen
-        </button>
-    </div>
     {% endif %}
 
     </div>

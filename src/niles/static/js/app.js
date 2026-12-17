@@ -321,22 +321,193 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
     }
 });
 
-/* Chat rename: prompt for a new title, PATCH, swap the sidebar list (CSP-safe) */
-document.body.addEventListener("click", function(evt) {
-    const btn = evt.target.closest("[data-rename-chat]");
-    if (!btn) return;
-    const chatId = btn.getAttribute("data-rename-chat");
-    const current = btn.getAttribute("data-chat-title") || "";
-    const title = window.prompt("Chat umbenennen:", current);
-    if (title === null) return;
-    const trimmed = title.trim();
-    if (!trimmed || trimmed === current) return;
-    htmx.ajax("PATCH", "/ui/api/chats/" + encodeURIComponent(chatId), {
-        values: { title: trimmed },
-        target: "#chat-list",
-        swap: "outerHTML",
+/* --- Chat sidebar drawer: overlay on mobile, inline collapsible on md+ --- */
+(function() {
+    const MD = "(min-width: 768px)";
+    const KEY = "niles_sidebar_collapsed"; /* desktop preference */
+
+    function sidebar()   { return document.getElementById("chat-sidebar"); }
+    function backdrop()  { return document.querySelector("[data-sidebar-backdrop]"); }
+    function toggleBtn() { return document.querySelector("[data-sidebar-toggle]"); }
+    function isDesktop() { return window.matchMedia(MD).matches; }
+
+    function isOpen() {
+        const sb = sidebar();
+        if (!sb) return false;
+        return isDesktop() ? !sb.classList.contains("is-collapsed")
+                           : sb.classList.contains("is-open");
+    }
+
+    function syncA11y() {
+        const sb = sidebar(); if (!sb) return;
+        const open = isOpen();
+        const btn = toggleBtn();
+        if (btn) btn.setAttribute("aria-expanded", String(open));
+        /* Hide the off-screen mobile drawer from focus + the a11y tree */
+        if (!isDesktop() && !open) sb.setAttribute("inert", "");
+        else sb.removeAttribute("inert");
+    }
+
+    function openSidebar() {
+        const sb = sidebar(); if (!sb) return;
+        if (isDesktop()) {
+            sb.classList.remove("is-collapsed");
+            try { localStorage.setItem(KEY, "0"); } catch (e) { /* ignore */ }
+            syncA11y();
+        } else {
+            sb.classList.add("is-open");
+            const bd = backdrop(); if (bd) bd.classList.add("is-open");
+            syncA11y();
+            const first = sb.querySelector("a, button, input");
+            if (first) first.focus();
+        }
+    }
+
+    function closeSidebar(returnFocus) {
+        const sb = sidebar(); if (!sb) return;
+        if (isDesktop()) {
+            sb.classList.add("is-collapsed");
+            try { localStorage.setItem(KEY, "1"); } catch (e) { /* ignore */ }
+        } else {
+            sb.classList.remove("is-open");
+            const bd = backdrop(); if (bd) bd.classList.remove("is-open");
+        }
+        syncA11y();
+        if (returnFocus) { const b = toggleBtn(); if (b) b.focus(); }
+    }
+
+    document.body.addEventListener("click", function(evt) {
+        if (evt.target.closest("[data-sidebar-toggle]")) {
+            evt.preventDefault();
+            isOpen() ? closeSidebar(true) : openSidebar();
+        } else if (evt.target.closest("[data-sidebar-close]")) {
+            evt.preventDefault();
+            closeSidebar(true);
+        } else if (evt.target.closest("[data-sidebar-backdrop]")) {
+            closeSidebar(true);
+        }
     });
-});
+
+    document.addEventListener("keydown", function(evt) {
+        if (evt.key === "Escape" && sidebar() && !isDesktop() && isOpen()) {
+            closeSidebar(true);
+        }
+    });
+
+    /* Reset transient mobile state when crossing the breakpoint */
+    window.matchMedia(MD).addEventListener("change", function() {
+        const sb = sidebar(); if (!sb) return;
+        sb.classList.remove("is-open");
+        const bd = backdrop(); if (bd) bd.classList.remove("is-open");
+        syncA11y();
+    });
+
+    function init() {
+        const sb = sidebar(); if (!sb) return;
+        if (isDesktop()) {
+            let pref = null;
+            try { pref = localStorage.getItem(KEY); } catch (e) { /* ignore */ }
+            if (pref === "1") sb.classList.add("is-collapsed");
+        }
+        syncA11y();
+    }
+    if (document.readyState !== "loading") init();
+    else document.addEventListener("DOMContentLoaded", init);
+})();
+
+/* --- Chat list: inline rename, inline archive-confirm, keyboard nav (CSP-safe) --- */
+(function() {
+    function itemOf(el) { return el.closest("[data-chat-item]"); }
+    function part(li, sel) { return li.querySelector(sel); }
+
+    /* mode: "row" | "rename" | "confirm" */
+    function showMode(li, mode) {
+        const row = part(li, "[data-chat-row]");
+        const ren = part(li, "[data-chat-rename]");
+        const con = part(li, "[data-chat-confirm]");
+        if (row) row.classList.toggle("hidden", mode !== "row");
+        if (ren) ren.classList.toggle("hidden", mode !== "rename");
+        if (con) con.classList.toggle("hidden", mode !== "confirm");
+    }
+    function resetAll() {
+        document.querySelectorAll("[data-chat-item]").forEach(function(li) { showMode(li, "row"); });
+    }
+
+    document.body.addEventListener("click", function(evt) {
+        const rename = evt.target.closest("[data-rename-chat]");
+        if (rename) {
+            evt.preventDefault();
+            resetAll();
+            const li = itemOf(rename);
+            showMode(li, "rename");
+            const input = part(li, "[data-rename-input]");
+            if (input) { input.focus(); input.select(); }
+            return;
+        }
+        const cancelRename = evt.target.closest("[data-rename-cancel]");
+        if (cancelRename) {
+            evt.preventDefault();
+            const li = itemOf(cancelRename);
+            showMode(li, "row");
+            const btn = part(li, "[data-rename-chat]");
+            if (btn) btn.focus();
+            return;
+        }
+        const archive = evt.target.closest("[data-archive-chat]");
+        if (archive) {
+            evt.preventDefault();
+            resetAll();
+            const li = itemOf(archive);
+            showMode(li, "confirm");
+            const cancel = part(li, "[data-archive-cancel]");
+            if (cancel) cancel.focus();
+            return;
+        }
+        const cancelArchive = evt.target.closest("[data-archive-cancel]");
+        if (cancelArchive) {
+            evt.preventDefault();
+            const li = itemOf(cancelArchive);
+            showMode(li, "row");
+            const btn = part(li, "[data-archive-chat]");
+            if (btn) btn.focus();
+        }
+    });
+
+    /* Escape while editing/confirming -> back to display row */
+    document.body.addEventListener("keydown", function(evt) {
+        if (evt.key !== "Escape") return;
+        const li = evt.target.closest("[data-chat-item]");
+        if (!li) return;
+        const row = part(li, "[data-chat-row]");
+        if (!row || !row.classList.contains("hidden")) return; /* already display */
+        evt.preventDefault();
+        showMode(li, "row");
+        const back = part(li, "[data-rename-chat]") || part(li, "[data-archive-chat]");
+        if (back) back.focus();
+    });
+
+    /* Arrow / Home / End navigation across the chat links */
+    document.body.addEventListener("keydown", function(evt) {
+        const link = evt.target.closest("[data-chat-link]");
+        if (!link) return;
+        if (["ArrowDown", "ArrowUp", "Home", "End"].indexOf(evt.key) === -1) return;
+        const links = Array.prototype.slice.call(document.querySelectorAll("[data-chat-link]"));
+        if (!links.length) return;
+        evt.preventDefault();
+        const i = links.indexOf(link);
+        let next;
+        if (evt.key === "ArrowDown") next = links[Math.min(i + 1, links.length - 1)];
+        else if (evt.key === "ArrowUp") next = links[Math.max(i - 1, 0)];
+        else if (evt.key === "Home") next = links[0];
+        else next = links[links.length - 1];
+        if (next) next.focus();
+    });
+
+    /* A fresh sidebar list (e.g. after rename) always renders in display mode */
+    document.body.addEventListener("htmx:afterSwap", function(evt) {
+        if (evt.target && evt.target.id === "chat-list") resetAll();
+    });
+})();
 
 /* Thinking indicator + loading aria-busy on submit buttons (non-chat htmx) */
 document.body.addEventListener("htmx:beforeRequest", function(evt) {

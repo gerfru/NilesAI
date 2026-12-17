@@ -124,10 +124,9 @@ async def chat_page(
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE)
         has_more = len(messages) == _CHAT_PAGE_SIZE
 
-    # Determine available channels (WhatsApp only if connected with phone)
+    # Determine available channels. WhatsApp runs in the background but its
+    # read-only self-chat log is intentionally not surfaced as a web tab.
     available_channels = [("web", "Web-Chat")]
-    if wa_session and wa_session.get("phone_number") and wa_session["status"] == "connected":
-        available_channels.append(("whatsapp", "WhatsApp"))
     if signal_phone:
         available_channels.append(("signal", "Signal"))
 
