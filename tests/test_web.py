@@ -9,8 +9,9 @@ from httpx import ASGITransport, AsyncClient
 from itsdangerous import URLSafeTimedSerializer
 from starlette.datastructures import FormData
 
+from niles.actions.settings import SettingsAction
 from niles.chat_store import ProjectUnavailable
-from niles.config import Settings
+from niles.config import Settings, apply_overrides
 from argon2.exceptions import VerifyMismatchError
 
 from niles.sources.web import (
@@ -645,6 +646,27 @@ class TestChatEndpoints:
 
 
 class TestSettingsEndpoints:
+    async def test_pending_search_survives_reload_and_live_change_until_reverted_or_restarted(self):
+        active = _make_settings(feature_search=False, brave_search_api_key="test")
+        stored = {}
+        store = AsyncMock()
+        store.set.side_effect = stored.__setitem__
+        store.get_all.return_value = stored
+        action = SettingsAction(store, http_client=AsyncMock())
+        request = _make_request(
+            cookies=_auth_cookies(), headers=_csrf_headers(), settings=active, settings_action=action
+        )
+        response = await update_setting(request, key="feature_search", value="true")
+        assert "Neustart erforderlich" in response.body.decode()
+        await update_setting(request, key="llm_model", value="new-model")
+        assert not active.feature_search and active.llm_model == "new-model"
+        assert "Neustart erforderlich" in (await settings_page(request)).body.decode()
+        restarted = apply_overrides(active, stored)
+        assert restarted.feature_search
+        assert not await action.pending_changes(restarted)
+        await update_setting(request, key="feature_search", value="false")
+        assert "Neustart erforderlich" not in (await settings_page(request)).body.decode()
+
     async def test_update_feature_flag(self):
         settings = _make_settings()
         updated = _make_settings(feature_whatsapp_send_others=False)
@@ -660,7 +682,8 @@ class TestSettingsEndpoints:
         await update_setting(request, key="feature_whatsapp_send_others", value="false")
 
         settings_action.update.assert_called_once_with("feature_whatsapp_send_others", "false", settings)
-        assert request.app.state.settings is updated
+        assert request.app.state.settings is settings
+        assert settings.feature_whatsapp_send_others is False
 
     async def test_update_text_setting(self):
         settings = _make_settings()
@@ -677,7 +700,8 @@ class TestSettingsEndpoints:
         await update_setting(request, key="llm_model", value="new-model")
 
         settings_action.update.assert_called_once_with("llm_model", "new-model", settings)
-        assert request.app.state.settings is updated
+        assert request.app.state.settings is settings
+        assert settings.llm_model == "new-model"
 
     async def test_update_llm_model_propagates_to_agent(self):
         agent = AsyncMock()

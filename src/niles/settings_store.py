@@ -126,6 +126,7 @@ _VALIDATORS: dict[str, Callable[[Any], None]] = {
     "weather_latitude": _validate_latitude,
     "weather_longitude": _validate_longitude,
     "llm_base_url": _validate_url,
+    "signal_api_url": _validate_url,
 }
 
 
@@ -155,8 +156,7 @@ class SettingsStore:
                 )
         return result
 
-    async def set(self, key: str, value: Any) -> None:
-        """Save a setting override. Raises ValueError for invalid/non-editable keys."""
+    def _encode(self, key: str, value: Any) -> str:
         _validate_key(key)
         if key not in EDITABLE_SETTINGS:
             raise ValueError(f"Setting '{key}' is not editable at runtime")
@@ -173,8 +173,17 @@ class SettingsStore:
         if self._enc and key in _ENCRYPTED_KEYS and isinstance(store_value, str):
             store_value = self._enc.encrypt(store_value)
 
-        async with self.pool.acquire() as conn:
-            async with conn.transaction():
+        return json.dumps(store_value, ensure_ascii=False)
+
+    async def set(self, key: str, value: Any) -> None:
+        """Save a setting override. Raises ValueError for invalid/non-editable keys."""
+        await self.set_many({key: value})
+
+    async def set_many(self, values: dict[str, Any]) -> None:
+        """Validate the whole change before persisting related overrides atomically."""
+        encoded = [(key, self._encode(key, values[key])) for key in sorted(values)]
+        async with self.pool.acquire() as conn, conn.transaction():
+            for key, payload in encoded:
                 await conn.execute(
                     """
                     INSERT INTO settings_overrides (key, value, updated_at)
@@ -183,10 +192,15 @@ class SettingsStore:
                     SET value = $2::jsonb, updated_at = NOW()
                     """,
                     key,
-                    json.dumps(store_value, ensure_ascii=False),
+                    payload,
                 )
 
     async def delete(self, key: str) -> None:
         """Remove a setting override (revert to env/default)."""
-        _validate_key(key)
-        await self.pool.execute("DELETE FROM settings_overrides WHERE key = $1", key)
+        await self.delete_many([key])
+
+    async def delete_many(self, keys: list[str]) -> None:
+        """Revert related overrides in one statement."""
+        for key in keys:
+            _validate_key(key)
+        await self.pool.execute("DELETE FROM settings_overrides WHERE key = ANY($1::text[])", keys)

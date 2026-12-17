@@ -81,7 +81,9 @@ async def weather_location_set(
 
     try:
         new_settings = await weather_action.set_location(latitude, longitude, location_name, settings)
-        request.app.state.settings = new_settings
+        settings.weather_latitude = new_settings.weather_latitude
+        settings.weather_longitude = new_settings.weather_longitude
+        settings.weather_location_name = new_settings.weather_location_name
     except ValueError as e:
         return templates.TemplateResponse(
             request,
@@ -112,7 +114,9 @@ async def weather_location_remove(request: Request) -> Response:
     weather_action = request.app.state.weather_action
 
     new_settings = await weather_action.remove_location(settings)
-    request.app.state.settings = new_settings
+    settings.weather_latitude = new_settings.weather_latitude
+    settings.weather_longitude = new_settings.weather_longitude
+    settings.weather_location_name = new_settings.weather_location_name
 
     return templates.TemplateResponse(
         request,

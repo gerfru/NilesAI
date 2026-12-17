@@ -49,6 +49,10 @@ All environment variables, Ollama setup, and service configuration (Google OAuth
 
 Complete settings table with defaults: [Niles-Core-Spec.md #6.1](Niles-Core-Spec.md#61-settings).
 
+Web search, Signal API URL and Notion pipeline settings are saved for the next
+manual restart. The admin page indicates pending changes. Saving a live option
+such as the chat model does not activate pending integration settings.
+
 ---
 
 ## 3. Tailwind CSS (Frontend Styling)

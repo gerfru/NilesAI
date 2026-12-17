@@ -62,10 +62,9 @@ class TestSetLocation:
 
         new_settings = await action.set_location(" 48.2082 ", " 16.3738 ", " Wien ", settings)
 
-        assert store.set.call_count == 3
-        store.set.assert_any_call("weather_latitude", "48.2082")
-        store.set.assert_any_call("weather_longitude", "16.3738")
-        store.set.assert_any_call("weather_location_name", "Wien")
+        store.set_many.assert_awaited_once_with(
+            {"weather_latitude": "48.2082", "weather_longitude": "16.3738", "weather_location_name": "Wien"}
+        )
         assert new_settings.weather_latitude == "48.2082"
         assert new_settings.weather_longitude == "16.3738"
         assert new_settings.weather_location_name == "Wien"
@@ -100,10 +99,7 @@ class TestRemoveLocation:
 
         new_settings = await action.remove_location(settings)
 
-        assert store.delete.call_count == 3
-        store.delete.assert_any_call("weather_latitude")
-        store.delete.assert_any_call("weather_longitude")
-        store.delete.assert_any_call("weather_location_name")
+        store.delete_many.assert_awaited_once_with(["weather_latitude", "weather_longitude", "weather_location_name"])
         assert new_settings.weather_latitude == ""
         assert new_settings.weather_longitude == ""
         assert new_settings.weather_location_name == ""
