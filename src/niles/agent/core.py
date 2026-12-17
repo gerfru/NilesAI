@@ -126,6 +126,10 @@ class NilesAgent:
             http_client=http_client,
         )
 
+    def set_notion_retriever(self, retriever: object | None) -> None:
+        self.notion_retriever = retriever
+        self._ctx.notion_retriever = retriever
+
     async def update_llm(
         self, *, base_url: str | None = None, model: str | None = None, thinking: bool | None = None
     ) -> None:

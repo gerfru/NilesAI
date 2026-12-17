@@ -19,6 +19,7 @@ from .actions.admin import AdminAction
 from .actions.briefing import BriefingGenerator
 from .actions.calendar import CalendarAction
 from .actions.contacts import ContactsAction
+from .actions.notion_jobs import NotionJobs
 from .actions.settings import SettingsAction
 from .actions.signal import SignalAction
 from .actions.signal_setup import SignalSetupAction
@@ -155,11 +156,8 @@ class StartupContext:
     agent: NilesAgent | None = None
 
     # Notion RAG
-    notion_sync: object | None = None
-    notion_embedder: object | None = None
+    notion_jobs: NotionJobs | None = None
     notion_retriever: object | None = None
-    ollama_embedder: object | None = None
-    notion_summarizer: object | None = None
 
     # Scheduler & tasks
     jobs: BackgroundJobs = field(default_factory=BackgroundJobs)
@@ -533,15 +531,12 @@ async def setup_mcp_and_actions(
 
 
 async def setup_notion_rag(
-    pool: asyncpg.Pool, settings: Settings, agent: Any, scheduler: Any, jobs: BackgroundJobs, resources: AsyncExitStack
+    pool: asyncpg.Pool, settings: Settings, agent: NilesAgent, scheduler: Any, resources: AsyncExitStack
 ) -> dict[str, Any]:
     """Initialize Notion RAG pipeline (sync, embeddings, retrieval) if enabled."""
     result = {
-        "notion_sync": None,
-        "notion_embedder": None,
+        "notion_jobs": None,
         "notion_retriever": None,
-        "ollama_embedder": None,
-        "notion_summarizer": None,
     }
 
     if not (settings.feature_notion and settings.notion_token):
@@ -553,20 +548,21 @@ async def setup_notion_rag(
     from .sync.ollama_embedder import OllamaEmbedder
     from .actions.notion import NotionRetriever
 
+    clients = await resources.enter_async_context(AsyncExitStack())
     ollama_embedder = OllamaEmbedder(
         ollama_base_url=settings.llm_base_url,
         model=settings.notion_embedding_model,
     )
-    resources.push_async_callback(ollama_embedder.close)
+    clients.push_async_callback(ollama_embedder.close)
     notion_summarizer = NotionSummarizer(
         ollama_base_url=settings.llm_base_url,
         model=settings.notion_summary_model or settings.llm_model,
         max_input_chars=settings.notion_summary_max_input,
         max_tokens=settings.notion_summary_max_tokens,
     )
-    resources.push_async_callback(notion_summarizer.close)
+    clients.push_async_callback(notion_summarizer.close)
     notion_sync = NotionSync(pool, settings.notion_token)
-    resources.push_async_callback(notion_sync.close)
+    clients.push_async_callback(notion_sync.close)
     notion_embedder = NotionEmbeddingPipeline(
         pool=pool,
         embedder=ollama_embedder,
@@ -580,19 +576,12 @@ async def setup_notion_rag(
         similarity_threshold=settings.notion_similarity_threshold,
     )
 
-    _notion_lock = asyncio.Lock()
-
-    async def notion_sync_and_embed() -> None:
-        if _notion_lock.locked():
-            logger.info("Notion sync skipped (already running)")
-            return
-        async with _notion_lock:
-            await notion_sync.sync_all()
-            await notion_embedder.embed_pending()
+    notion_jobs = NotionJobs(notion_sync, notion_embedder, clients.pop_all())
+    resources.push_async_callback(notion_jobs.close)
 
     if settings.notion_sync_interval > 0:
         scheduler.add_job(
-            jobs.scheduled(notion_sync_and_embed),
+            notion_jobs.scheduled,
             "interval",
             minutes=settings.notion_sync_interval,
             id="notion_sync",
@@ -602,16 +591,12 @@ async def setup_notion_rag(
         logger.info("Notion sync scheduled (every %d min)", settings.notion_sync_interval)
     else:
         logger.info("Notion auto-sync disabled (interval=0)")
-    jobs.start(notion_sync_and_embed())
+    notion_jobs.start()
 
     # Wire retriever into agent
-    agent.notion_retriever = notion_retriever
-    agent._ctx.notion_retriever = notion_retriever
+    agent.set_notion_retriever(notion_retriever)
 
     return {
-        "notion_sync": notion_sync,
-        "notion_embedder": notion_embedder,
+        "notion_jobs": notion_jobs,
         "notion_retriever": notion_retriever,
-        "ollama_embedder": ollama_embedder,
-        "notion_summarizer": notion_summarizer,
     }

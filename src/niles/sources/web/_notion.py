@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Notion RAG routes: status, connect, disconnect, sync, search."""
 
-import asyncio
 import logging
 from typing import Any
 
 from fastapi import Form, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from ...config import apply_overrides
 from ._core import (
     _get_session_user,
     _require_admin,
@@ -143,46 +141,23 @@ async def notion_disconnect(request: Request) -> Response:
 
     settings_store = request.app.state.settings_store
 
-    # Delete settings
-    for key in ("notion_token", "feature_notion"):
-        await settings_store.delete(key)
-
-    # Revert settings
-    new_settings = apply_overrides(
-        request.app.state.settings,
-        {"notion_token": "", "feature_notion": False},
-    )
-    request.app.state.settings = new_settings
+    await settings_store.set_many({"notion_token": "", "feature_notion": False})
+    state = request.app.state
+    state.settings.feature_notion = False
+    state.settings.notion_token = ""
+    state.notion_retriever = None
+    state.ctx.notion_retriever = None
+    state.agent.set_notion_retriever(None)
 
     # Remove scheduler job
     scheduler = getattr(request.app.state, "scheduler", None)
     if scheduler and scheduler.get_job("notion_sync"):
         scheduler.remove_job("notion_sync")
 
-    # Clear data
-    try:
-        await request.app.state.notion_store.clear_all()
-    except Exception:
-        logger.exception("Failed to clear Notion data on disconnect")
-
-    # Wait for any in-flight sync, then close embedder/summarizer
-    async with _notion_sync_lock:
-        old_embedder = getattr(request.app.state, "ollama_embedder", None)
-        if old_embedder:
-            await old_embedder.close()
-        old_summarizer = getattr(request.app.state, "notion_summarizer", None)
-        if old_summarizer:
-            await old_summarizer.close()
-    request.app.state.ollama_embedder = None
-    request.app.state.notion_summarizer = None
-    request.app.state.notion_sync = None
-    request.app.state.notion_embedder = None
-    request.app.state.notion_retriever = None
-
-    agent = getattr(request.app.state, "agent", None)
-    if agent:
-        agent.notion_retriever = None
-        agent._ctx.notion_retriever = None
+    if state.ctx.notion_jobs:
+        await state.ctx.notion_jobs.close()
+        state.ctx.notion_jobs = None
+    await state.notion_store.clear_all()
 
     return templates.TemplateResponse(
         request,
@@ -191,7 +166,16 @@ async def notion_disconnect(request: Request) -> Response:
     )
 
 
-_notion_sync_lock = asyncio.Lock()
+async def _trigger(request: Request, *, reembed: bool) -> Response:
+    jobs = request.app.state.ctx.notion_jobs
+    error = None
+    if not jobs:
+        error = "Notion Sync nicht verfuegbar."
+    elif not jobs.start(reembed=reembed):
+        error = "Sync laeuft bereits."
+    ctx = await _notion_status_ctx(request)
+    ctx["notion_error"] = error
+    return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
 
 
 @router.post("/api/notion/sync", response_class=HTMLResponse)
@@ -201,43 +185,7 @@ async def notion_sync_trigger(request: Request) -> Response:
     if error:
         return error
 
-    notion_sync = getattr(request.app.state, "notion_sync", None)
-    notion_embedder = getattr(request.app.state, "notion_embedder", None)
-    if not notion_sync:
-        ctx = await _notion_status_ctx(request)
-        ctx["notion_error"] = "Notion Sync nicht verfuegbar."
-        return templates.TemplateResponse(
-            request,
-            "fragments/notion_status.html",
-            ctx,
-        )
-
-    if _notion_sync_lock.locked():
-        ctx = await _notion_status_ctx(request)
-        ctx["notion_error"] = "Sync laeuft bereits."
-        return templates.TemplateResponse(
-            request,
-            "fragments/notion_status.html",
-            ctx,
-        )
-
-    async def _run_sync() -> None:
-        async with _notion_sync_lock:
-            try:
-                await notion_sync.sync_all()
-                if notion_embedder:
-                    await notion_embedder.embed_pending()
-            except Exception:
-                logger.exception("Manual Notion sync failed")
-
-    asyncio.create_task(_run_sync())
-
-    ctx = await _notion_status_ctx(request)
-    return templates.TemplateResponse(
-        request,
-        "fragments/notion_status.html",
-        ctx,
-    )
+    return await _trigger(request, reembed=False)
 
 
 @router.post("/api/notion/reembed", response_class=HTMLResponse)
@@ -247,42 +195,7 @@ async def notion_force_reembed(request: Request) -> Response:
     if error:
         return error
 
-    notion_embedder = getattr(request.app.state, "notion_embedder", None)
-    if not notion_embedder:
-        ctx = await _notion_status_ctx(request)
-        ctx["notion_error"] = "Notion Embedder nicht verfuegbar."
-        return templates.TemplateResponse(
-            request,
-            "fragments/notion_status.html",
-            ctx,
-        )
-
-    if _notion_sync_lock.locked():
-        ctx = await _notion_status_ctx(request)
-        ctx["notion_error"] = "Sync laeuft bereits."
-        return templates.TemplateResponse(
-            request,
-            "fragments/notion_status.html",
-            ctx,
-        )
-
-    async def _run_reembed() -> None:
-        async with _notion_sync_lock:
-            try:
-                count = await notion_embedder.force_reembed()
-                logger.info("Force re-embed: marked %d pages", count)
-                await notion_embedder.embed_pending()
-            except Exception:
-                logger.exception("Force re-embed failed")
-
-    asyncio.create_task(_run_reembed())
-
-    ctx = await _notion_status_ctx(request)
-    return templates.TemplateResponse(
-        request,
-        "fragments/notion_status.html",
-        ctx,
-    )
+    return await _trigger(request, reembed=True)
 
 
 @router.post("/api/notion/search", response_model=None)
