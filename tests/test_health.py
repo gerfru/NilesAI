@@ -30,6 +30,26 @@ def _versions():
     return [{"version_num": version} for version in expected_heads()]
 
 
+def test_signal_listener_only_starts_when_activated_on_restart(monkeypatch):
+    monkeypatch.setenv("SIGNAL_PHONE_NUMBER", "+43123")
+    pool = _make_mock_pool()
+    stored = [{"key": "signal_disabled", "value": '"true"'}]
+    pool.fetch.side_effect = lambda sql, *args: (
+        _versions() if "alembic_version" in sql else stored if "settings_overrides" in sql else []
+    )
+    with (
+        patch("niles.startup.asyncpg.create_pool", AsyncMock(return_value=pool)),
+        patch("niles.main.signal_listener", new_callable=AsyncMock) as listener,
+    ):
+        with TestClient(app):
+            assert not app.state.settings.signal_phone_number
+            listener.assert_not_called()
+        stored[:] = [{"key": "signal_phone_number", "value": '"+43456"'}]
+        with TestClient(app):
+            assert app.state.settings.signal_phone_number == "+43456"
+        listener.assert_awaited_once()
+
+
 async def test_background_jobs_finish_cleanup_and_reject_late_starts():
     jobs = BackgroundJobs()
     started = asyncio.Event()

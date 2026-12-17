@@ -1,8 +1,7 @@
 """Tests for Signal integration (action, listener, agent tools)."""
 
-import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -336,83 +335,3 @@ class TestWebSocketScheme:
         ws_host = api_url.replace("http://", "").replace("https://", "").rstrip("/")
         ws_url = f"{ws_scheme}://{ws_host}/v1/receive/+123?timeout=3600"
         assert ws_url == "wss://signal.example.com/v1/receive/+123?timeout=3600"
-
-
-# --- _ensure_signal_listener race guard tests ---
-
-
-class TestEnsureSignalListener:
-    @pytest.mark.asyncio
-    async def test_idempotent_when_running(self):
-        """Second call is a no-op when listener task is already running."""
-        from niles.sources.web._signal import _ensure_signal_listener
-
-        app = MagicMock()
-        # Simulate a running task
-        running_task = MagicMock()
-        running_task.done.return_value = False
-        app.state.signal_task = running_task
-        app.state.shutdown_event = asyncio.Event()
-
-        # Function returns early — signal_listener is never imported
-        await _ensure_signal_listener(app)
-        # Task unchanged (no new task created)
-        assert app.state.signal_task is running_task
-
-    @pytest.mark.asyncio
-    async def test_starts_when_no_task(self):
-        """Listener is started when no prior task exists."""
-        from niles.sources.web._signal import _ensure_signal_listener
-        from niles.startup import BackgroundJobs
-
-        app = MagicMock()
-        app.state.ctx.jobs = BackgroundJobs()
-        app.state.signal_task = None
-        app.state.shutdown_event = asyncio.Event()
-
-        with patch("niles.sources.signal.signal_listener", new_callable=AsyncMock):
-            await _ensure_signal_listener(app)
-            assert app.state.signal_task is not None
-            # Clean up the created task
-            task = app.state.signal_task
-            if hasattr(task, "cancel"):
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    pass
-
-    @pytest.mark.asyncio
-    async def test_sentinel_prevents_duplicate(self):
-        """Sentinel Future prevents a second caller from creating a duplicate task."""
-        from niles.sources.web._signal import _ensure_signal_listener
-        from niles.startup import BackgroundJobs
-
-        app = MagicMock()
-        app.state.ctx.jobs = BackgroundJobs()
-        app.state.signal_task = None
-        app.state.shutdown_event = asyncio.Event()
-
-        call_count = 0
-
-        async def slow_listener(*args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            await asyncio.sleep(10)
-
-        with patch("niles.sources.signal.signal_listener", side_effect=slow_listener):
-            # Call twice concurrently
-            await asyncio.gather(
-                _ensure_signal_listener(app),
-                _ensure_signal_listener(app),
-            )
-            # The sentinel should prevent the second call from creating a task
-            assert call_count <= 1
-            # Clean up
-            task = app.state.signal_task
-            if task and not isinstance(task, MagicMock) and hasattr(task, "cancel"):
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError, Exception:
-                    pass

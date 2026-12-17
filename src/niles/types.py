@@ -193,6 +193,5 @@ class AppState(Protocol):
     http_clients: HttpClients
     signal_disabled: bool
     shutdown_event: asyncio.Event
-    signal_task: asyncio.Task[None] | None
     notion_retriever: NotionRetriever | None
     notion_store: NotionStore | None

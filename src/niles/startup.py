@@ -274,6 +274,8 @@ async def setup_stores(
     overrides = await settings_store.get_all()
     if overrides:
         settings = apply_overrides(settings, overrides)
+        if overrides.get("signal_disabled") == "true":
+            settings.signal_phone_number = ""
         logger.info("Applied %d settings override(s) from DB", len(overrides))
 
     notion_store = NotionStore(pool)

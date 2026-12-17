@@ -99,7 +99,7 @@ def _req(*, cookies=None, headers=None, db_user=None, **state_kw):
     r.app.state.signal_setup_action = AsyncMock()
     r.app.state.signal_action = AsyncMock()
     r.app.state.signal_disabled = False
-    r.app.state.signal_task = None
+    r.app.state.ctx.signal_task = None
     r.client.host = "127.0.0.1"
     r.url.scheme = "http"
     for k, v in state_kw.items():
@@ -316,10 +316,13 @@ class TestSignalRoutes:
     async def test_status_happy_path(self):
         r = _admin()
         r.app.state.signal_setup_action.get_status = AsyncMock(
-            return_value={"signal_status": "connected", "signal_phone": "+4366"}
+            return_value={"signal_status": "pending", "signal_phone": "+4366"}
         )
         resp = await signal_status(r)
         assert resp.status_code == 200
+        assert "Neustart erforderlich" in resp.body.decode()
+        assert not r.app.state.settings.signal_phone_number
+        assert r.app.state.ctx.signal_task is None
         r.app.state.signal_setup_action.get_status.assert_awaited_once()
 
     async def test_qrcode_no_action(self):

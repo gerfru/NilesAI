@@ -1,8 +1,11 @@
-{% if signal_status == "connected" %}
+{% if unlink_failed %}
+<p role="alert">Signal lokal deaktiviert. Bitte das verknüpfte Gerät in Signal manuell entfernen.</p>
+{% endif %}
+{% if signal_status in ("connected", "pending") %}
 <div class="flex items-center gap-3 py-2">
     <span class="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
-        Verbunden{% if signal_phone %} ({{ signal_phone }}){% endif %}
+        {% if signal_status == "pending" %}Gespeichert – Neustart erforderlich{% else %}Verbunden{% endif %}{% if signal_phone %} ({{ signal_phone }}){% endif %}
     </span>
 </div>
 <form hx-post="/ui/api/signal/disconnect"

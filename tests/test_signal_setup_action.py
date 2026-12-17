@@ -40,7 +40,6 @@ class TestGetStatus:
 
         assert ctx["signal_status"] == "connected"
         assert ctx["signal_phone"] == "+435000000000"
-        assert ctx["phone_discovered"] is None
 
     async def test_disabled_returns_disconnected_no_discovery(self):
         settings = _make_settings()
@@ -63,10 +62,13 @@ class TestGetStatus:
 
         ctx = await action.get_status(settings)
 
-        assert ctx["signal_status"] == "connected"
-        assert ctx["signal_phone"] == "+435000000000"
-        assert ctx["phone_discovered"] == "+435000000000"
+        assert ctx["signal_status"] == "pending"
+        assert settings.signal_phone_number == ""
+        assert (await action.get_status(settings))["signal_status"] == "pending"
+        sa.get_accounts.assert_awaited_once()
         store.set.assert_awaited_once_with("signal_phone_number", "+435000000000")
+        await action.disconnect("")
+        sa.unlink.assert_awaited_once_with("+435000000000")
 
     async def test_empty_accounts_returns_disconnected(self):
         settings = _make_settings()
@@ -77,22 +79,20 @@ class TestGetStatus:
         ctx = await action.get_status(settings)
 
         assert ctx["signal_status"] == "disconnected"
-        assert ctx["phone_discovered"] is None
 
-    async def test_returns_phone_discovered_for_route(self):
-        """phone_discovered is set only when a new phone was found."""
+    async def test_saved_number_becomes_active_after_restart(self):
         settings = _make_settings()
         sa = AsyncMock()
         sa.get_accounts.return_value = ["+43123"]
         action = _make_action(signal_action=sa)
 
         ctx = await action.get_status(settings)
-        assert ctx["phone_discovered"] == "+43123"
+        assert ctx["signal_status"] == "pending"
 
         # Already known — no discovery
         known = _make_settings(signal_phone_number="+43123")
-        ctx2 = await action.get_status(known)
-        assert ctx2["phone_discovered"] is None
+        ctx2 = await _make_action().get_status(known)
+        assert ctx2["signal_status"] == "connected"
 
 
 # ---------------------------------------------------------------------------
@@ -124,8 +124,7 @@ class TestDisconnect:
         await action.disconnect("+435000000000")
 
         sa.unlink.assert_awaited_once_with("+435000000000")
-        store.delete.assert_awaited_once_with("signal_phone_number")
-        store.set.assert_awaited_once_with("signal_disabled", "true")
+        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
 
     async def test_empty_phone_skips_unlink(self):
         sa = AsyncMock()
@@ -136,16 +135,11 @@ class TestDisconnect:
 
         sa.unlink.assert_not_awaited()
         # DB cleanup still happens
-        store.delete.assert_awaited_once_with("signal_phone_number")
-        store.set.assert_awaited_once_with("signal_disabled", "true")
+        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
 
-    async def test_sets_disabled_flag_in_db(self):
-        store = AsyncMock()
-        action = _make_action(settings_store=store)
-
-        await action.disconnect("+43123")
-
-        store.set.assert_awaited_once_with("signal_disabled", "true")
+    async def test_disabled_overrides_known_phone(self):
+        ctx = await _make_action().get_status(_make_settings(signal_phone_number="+43123"), signal_disabled=True)
+        assert ctx["signal_status"] == "disconnected"
 
     async def test_db_cleanup_runs_even_if_unlink_fails(self):
         sa = AsyncMock()
@@ -153,10 +147,9 @@ class TestDisconnect:
         store = AsyncMock()
         action = _make_action(signal_action=sa, settings_store=store)
 
-        await action.disconnect("+43123")
+        assert not await action.disconnect("+43123")
 
         # unlink was attempted
         sa.unlink.assert_awaited_once_with("+43123")
         # DB cleanup still happened despite the error
-        store.delete.assert_awaited_once_with("signal_phone_number")
-        store.set.assert_awaited_once_with("signal_disabled", "true")
+        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
