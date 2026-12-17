@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -15,6 +16,7 @@ import pytest_asyncio
 from fastapi import FastAPI
 from itsdangerous import URLSafeTimedSerializer
 
+from niles.chat_store import ChatStore
 from niles.sources.web import router as web_router
 from niles.sources.web._core import CSRF_COOKIE_NAME, SESSION_COOKIE_NAME
 
@@ -38,8 +40,13 @@ def _create_test_app(agent, pool) -> FastAPI:
 
     settings = _make_settings(session_secret=_TEST_SESSION_SECRET)
     app.state.settings = settings
-    app.state.agent = agent
-    app.state.history = agent.history
+    app.state.ctx = SimpleNamespace(
+        settings=settings,
+        agent=agent,
+        history=agent.history,
+        chat_store=ChatStore(pool),
+        shutdown_event=asyncio.Event(),
+    )
     app.state.settings_store = AsyncMock()
     # user_store.get_by_id returns a test user row
     user_store = AsyncMock()
@@ -47,7 +54,6 @@ def _create_test_app(agent, pool) -> FastAPI:
     app.state.user_store = user_store
     app.state.wa_store = None
     app.state.vikunja_provisioner = None
-    app.state.shutdown_event = asyncio.Event()
     app.state.http_clients = AsyncMock()
     app.state.pool = pool
 
@@ -67,10 +73,10 @@ def _make_session_cookie(uid: int = 1) -> str:
     )
 
 
-def _auth_cookies() -> dict[str, str]:
+def _auth_cookies(uid: int) -> dict[str, str]:
     """Session + CSRF cookies for authenticated requests."""
     return {
-        SESSION_COOKIE_NAME: _make_session_cookie(),
+        SESSION_COOKIE_NAME: _make_session_cookie(uid),
         CSRF_COOKIE_NAME: _CSRF_TOKEN,
     }
 
@@ -119,7 +125,7 @@ class TestAuthFlow:
         )
         assert resp.status_code == 403
 
-    async def test_valid_auth_returns_sse(self, pool_in_tx):
+    async def test_valid_auth_returns_sse(self, pool_in_tx, seed_e2e_user):
         """POST with valid auth → 200 text/event-stream."""
         fake = FakeLLM([{"content": "Hallo!"}])
         agent = make_e2e_agent(pool_in_tx, fake)
@@ -129,7 +135,7 @@ class TestAuthFlow:
             resp = await client.post(
                 "/ui/api/chat/stream",
                 data={"message": "Hallo"},
-                cookies=_auth_cookies(),
+                cookies=_auth_cookies(seed_e2e_user),
                 headers=_csrf_headers(),
             )
         assert resp.status_code == 200
@@ -142,7 +148,7 @@ class TestAuthFlow:
 
 
 class TestSSEStreaming:
-    async def test_sse_format(self, pool_in_tx):
+    async def test_sse_format(self, pool_in_tx, seed_e2e_user):
         """SSE events follow 'data: {json}\\n\\n' format."""
         fake = FakeLLM([{"content": "Antwort vom Butler."}])
         agent = make_e2e_agent(pool_in_tx, fake)
@@ -152,7 +158,7 @@ class TestSSEStreaming:
             resp = await client.post(
                 "/ui/api/chat/stream",
                 data={"message": "Test"},
-                cookies=_auth_cookies(),
+                cookies=_auth_cookies(seed_e2e_user),
                 headers=_csrf_headers(),
             )
         body = resp.text
@@ -163,7 +169,7 @@ class TestSSEStreaming:
             payload = json.loads(line.removeprefix("data: "))
             assert "type" in payload
 
-    async def test_sse_ends_with_done(self, pool_in_tx):
+    async def test_sse_ends_with_done(self, pool_in_tx, seed_e2e_user):
         """Last SSE event is always {"type": "done"}."""
         fake = FakeLLM([{"content": "Fertig."}])
         agent = make_e2e_agent(pool_in_tx, fake)
@@ -173,14 +179,14 @@ class TestSSEStreaming:
             resp = await client.post(
                 "/ui/api/chat/stream",
                 data={"message": "Test"},
-                cookies=_auth_cookies(),
+                cookies=_auth_cookies(seed_e2e_user),
                 headers=_csrf_headers(),
             )
         lines = [ln for ln in resp.text.strip().split("\n") if ln.startswith("data: ")]
         last_event = json.loads(lines[-1].removeprefix("data: "))
         assert last_event == {"type": "done"}
 
-    async def test_sse_tool_status_events(self, pool_in_tx, seed_contact):
+    async def test_sse_tool_status_events(self, pool_in_tx, seed_contact, seed_e2e_user):
         """Tool execution emits status events in the SSE stream."""
         fake = FakeLLM(
             [
@@ -202,7 +208,7 @@ class TestSSEStreaming:
             resp = await client.post(
                 "/ui/api/chat/stream",
                 data={"message": "Nummer von Max?"},
-                cookies=_auth_cookies(),
+                cookies=_auth_cookies(seed_e2e_user),
                 headers=_csrf_headers(),
             )
         lines = [ln for ln in resp.text.strip().split("\n") if ln.startswith("data: ")]
@@ -219,7 +225,7 @@ class TestSSEStreaming:
 
 
 class TestInputValidation:
-    async def test_message_too_long(self, pool_in_tx):
+    async def test_message_too_long(self, pool_in_tx, seed_e2e_user):
         """Message over 2000 chars → 400."""
         fake = FakeLLM([{"content": "nope"}])
         agent = make_e2e_agent(pool_in_tx, fake)
@@ -229,7 +235,7 @@ class TestInputValidation:
             resp = await client.post(
                 "/ui/api/chat/stream",
                 data={"message": "x" * 2001},
-                cookies=_auth_cookies(),
+                cookies=_auth_cookies(seed_e2e_user),
                 headers=_csrf_headers(),
             )
         assert resp.status_code == 400

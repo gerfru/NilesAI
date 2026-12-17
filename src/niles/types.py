@@ -7,7 +7,6 @@ so mypy can verify attribute access without runtime overhead.
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 if TYPE_CHECKING:
@@ -22,11 +21,8 @@ if TYPE_CHECKING:
     from niles.actions.whatsapp import WhatsAppAction
     from niles.actions.whatsapp_setup import WhatsAppSetupAction
     from niles.agent.core import NilesAgent
-    from niles.chat_store import ChatStore
     from niles.config import Settings
-    from niles.project_store import ProjectStore
     from niles.http_clients import HttpClients
-    from niles.memory.history import ConversationHistory
     from niles.settings_store import SettingsStore
     from niles.signal_store import SignalMessageStore
     from niles.sync.caldav import CalDAVSync
@@ -165,9 +161,6 @@ class AppState(Protocol):
     agent: NilesAgent
     contacts_action: ContactsAction
     whatsapp_action: WhatsAppAction
-    history: ConversationHistory
-    chat_store: ChatStore
-    project_store: ProjectStore
     settings_store: SettingsStore
     weather_action: WeatherAction
     user_store: UserStore
@@ -184,4 +177,3 @@ class AppState(Protocol):
     signal_action: SignalAction | None
     signal_store: SignalMessageStore | None
     http_clients: HttpClients
-    shutdown_event: asyncio.Event

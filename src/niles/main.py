@@ -120,7 +120,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncExitStack() as resources:
         jobs = BackgroundJobs()
         shutdown_event = asyncio.Event()
-        app.state.shutdown_event = shutdown_event
         try:
             await _start(app, settings, resources, jobs, shutdown_event)
             scheduler = app.state.ctx.scheduler
@@ -170,9 +169,6 @@ async def _start(
     app.state.agent = actions["agent"]
     app.state.contacts_action = actions["contacts_action"]
     app.state.whatsapp_action = actions["whatsapp_action"]
-    app.state.history = stores["history"]
-    app.state.chat_store = stores["chat_store"]
-    app.state.project_store = stores["project_store"]
     app.state.settings_store = stores["settings_store"]
     app.state.weather_action = stores["weather_action"]
     app.state.user_store = stores["user_store"]
@@ -200,6 +196,7 @@ async def _start(
     # Routes migrated to Depends() read from here (see sources/web/_deps.py);
     # the individual app.state.* attrs above remain for not-yet-migrated routers.
     app.state.ctx = StartupContext(
+        shutdown_event=shutdown_event,
         settings=settings,
         pool=pool,
         memory=stores["memory"],

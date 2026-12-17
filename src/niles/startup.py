@@ -133,6 +133,8 @@ class StartupContext:
     notion_setup: NotionSetupAction
     settings_action: SettingsAction
     agent: NilesAgent
+    whatsapp_action: WhatsAppAction
+    shutdown_event: asyncio.Event
     signal_store: SignalMessageStore | None = None
 
     # Managers
@@ -146,7 +148,6 @@ class StartupContext:
     admin_action: AdminAction | None = None
     weather_action: WeatherAction | None = None
     contacts_action: ContactsAction | None = None
-    whatsapp_action: WhatsAppAction | None = None
     wa_setup_action: WhatsAppSetupAction | None = None
     vikunja_setup_action: VikunjaSetupAction | None = None
     vikunja_provisioner: object | None = None
