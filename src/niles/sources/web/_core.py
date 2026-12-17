@@ -101,6 +101,17 @@ def _get_serializer(request: Request) -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(request.app.state.settings.session_secret)
 
 
+def _invalid_session(user_id: int) -> HTMLResponse:
+    logger.warning("Stale session: user_id=%s not in users table", user_id)
+    response = HTMLResponse(
+        '<p class="text-sm text-red-500">Sitzung ungueltig &ndash; bitte erneut einloggen.</p>',
+        status_code=401,
+        headers={"HX-Redirect": "/ui/login"},
+    )
+    response.delete_cookie(SESSION_COOKIE_NAME)
+    return response
+
+
 def _get_session_user(request: Request) -> dict | None:
     """Verify signed session cookie and return user data or None.
 

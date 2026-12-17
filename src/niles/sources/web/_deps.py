@@ -13,17 +13,24 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Request
 
+from ...actions.contacts import ContactsAction
 from ...actions.notion_jobs import NotionSetupAction
 from ...actions.settings import SettingsAction
 from ...actions.signal import SignalAction
 from ...actions.signal_setup import SignalSetupAction
 from ...actions.vikunja_setup import VikunjaSetupAction
+from ...actions.weather import WeatherAction
 from ...actions.whatsapp import WhatsAppAction
+from ...actions.whatsapp_setup import WhatsAppSetupAction
 from ...agent.core import NilesAgent
 from ...chat_store import ChatStore
 from ...config import Settings
+from ...jobs.briefing import BriefingDelivery
 from ...memory.history import ConversationHistory
 from ...project_store import ProjectStore
+from ...sync.caldav import CalDAVSync
+from ...sync.carddav_manager import CardDAVSourceManager
+from ...sync.manager import CalendarSourceManager
 from ...whatsapp_store import WhatsAppSessionStore
 
 if TYPE_CHECKING:
@@ -113,9 +120,42 @@ async def get_workspace(chats: Chats, projects: Projects, settings: ActiveSettin
 WorkspaceDep = Annotated[Workspace, Depends(get_workspace)]
 
 
-def get_vikunja_setup(request: Request) -> VikunjaSetupAction | None:
-    """Provide the VikunjaSetupAction (or None if Vikunja is not configured)."""
-    ctx = getattr(request.app.state, "ctx", None)
-    if ctx is not None:
-        return ctx.vikunja_setup_action
-    return getattr(request.app.state, "vikunja_setup_action", None)
+async def get_vikunja_setup(request: Request) -> VikunjaSetupAction | None:
+    return _ctx(request).vikunja_setup_action
+
+
+async def get_whatsapp_setup(request: Request) -> WhatsAppSetupAction | None:
+    return _ctx(request).wa_setup_action
+
+
+async def get_weather(request: Request) -> WeatherAction:
+    return _ctx(request).weather_action
+
+
+async def get_briefing(request: Request) -> BriefingDelivery:
+    return _ctx(request).briefing
+
+
+async def get_contacts(request: Request) -> ContactsAction:
+    return _ctx(request).contacts_action
+
+
+async def get_carddav(request: Request) -> CardDAVSourceManager:
+    return _ctx(request).carddav_manager
+
+
+async def get_caldav(request: Request) -> CalDAVSync | None:
+    return _ctx(request).caldav_sync
+
+
+async def get_calendar(request: Request) -> CalendarSourceManager | None:
+    return _ctx(request).calendar_manager
+
+
+WhatsAppSetup = Annotated[WhatsAppSetupAction | None, Depends(get_whatsapp_setup)]
+Weather = Annotated[WeatherAction, Depends(get_weather)]
+Briefing = Annotated[BriefingDelivery, Depends(get_briefing)]
+Contacts = Annotated[ContactsAction, Depends(get_contacts)]
+CardDAV = Annotated[CardDAVSourceManager, Depends(get_carddav)]
+CalDAV = Annotated[CalDAVSync | None, Depends(get_caldav)]
+Calendar = Annotated[CalendarSourceManager | None, Depends(get_calendar)]

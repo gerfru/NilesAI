@@ -3,10 +3,12 @@
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import asyncpg
 import pytest
 
 from niles.config import Settings
 from niles.crypto import FieldEncryptor
+from niles.user_store import UserUnavailable
 
 
 VALID_TOKEN = "test-api-key"
@@ -49,6 +51,11 @@ class TestVikunjaCredentialStore:
         store.pool.fetchrow.return_value = None
         result = await store.get_credentials(999)
         assert result is None
+
+    async def test_missing_user(self, store):
+        store.pool.execute.side_effect = asyncpg.ForeignKeyViolationError()
+        with pytest.raises(UserUnavailable):
+            await store.upsert_credentials(999, VALID_TOKEN)
 
     async def test_upsert_credentials(self, store):
         await store.upsert_credentials(5, "tok-abc", "http://vikunja:3456/api/v1")

@@ -13,6 +13,36 @@ from niles.whatsapp_store import WhatsAppSessionStore
 TZ = ZoneInfo("Europe/Vienna")
 
 
+class TestBriefingSchedule:
+    async def test_registered_jobs_use_shared_delivery(self):
+        from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+        from niles.jobs.briefing import BriefingDelivery
+        from niles.startup import BackgroundJobs, schedule_briefings
+
+        scheduler = AsyncIOScheduler()
+        settings = SimpleNamespace(
+            feature_briefing_daily=True,
+            feature_briefing_weekly=True,
+            briefing_daily_time="07:30",
+            briefing_weekly_time="07:00",
+            timezone="Europe/Vienna",
+            weather_latitude="",
+            weather_longitude="",
+            briefing_channel="whatsapp",
+        )
+        generator = AsyncMock()
+        sessions = AsyncMock()
+        sessions.get_briefing_session.return_value = None
+        delivery = BriefingDelivery(settings, generator, sessions, AsyncMock())
+        schedule_briefings(scheduler, BackgroundJobs(), delivery)
+        for name in ("briefing_daily", "briefing_weekly"):
+            job = scheduler.get_job(name)
+            assert await job.func(*job.args) is False
+        generator.generate_daily.assert_awaited_once_with(user_id=None)
+        generator.generate_weekly.assert_awaited_once_with(user_id=None)
+
+
 def _make_event(summary, hour=None, all_day=False, location=None):
     """Create a mock calendar event dict."""
     if all_day:

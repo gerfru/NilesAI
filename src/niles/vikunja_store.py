@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from .crypto import FieldEncryptor
 
 from niles.types import VikunjaCredentials
+from niles.user_store import UserUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -52,17 +53,20 @@ class VikunjaCredentialStore:
     ) -> None:
         """Create or update Vikunja credentials for a user (encrypted if key set)."""
         enc_token = self._enc.encrypt(api_token) if self._enc else api_token
-        await self.pool.execute(
-            """
-            INSERT INTO vikunja_credentials (user_id, api_token, api_url)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (user_id) DO UPDATE
-            SET api_token = $2, api_url = $3, updated_at = NOW()
-            """,
-            user_id,
-            enc_token,
-            api_url,
-        )
+        try:
+            await self.pool.execute(
+                """
+                INSERT INTO vikunja_credentials (user_id, api_token, api_url)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (user_id) DO UPDATE
+                SET api_token = $2, api_url = $3, updated_at = NOW()
+                """,
+                user_id,
+                enc_token,
+                api_url,
+            )
+        except asyncpg.ForeignKeyViolationError as exc:
+            raise UserUnavailable(user_id) from exc
 
     async def set_password_synced(self, user_id: int, synced: bool) -> None:
         """Update the password_synced flag for a user."""

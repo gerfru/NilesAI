@@ -12,6 +12,7 @@ from ._core import (
     router,
     templates,
 )
+from ._deps import CalDAV, Calendar
 
 logger = logging.getLogger(__name__)
 
@@ -20,13 +21,12 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/api/caldav/calendars", response_class=HTMLResponse)
-async def caldav_calendars(request: Request) -> Response:
+async def caldav_calendars(request: Request, caldav: CalDAV) -> Response:
     """Discover available CalDAV calendars, return checkboxes fragment."""
     user = _get_session_user(request)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    caldav = getattr(request.app.state, "caldav", None)
     if not caldav:
         return HTMLResponse("<p>CalDAV nicht konfiguriert.</p>")
 
@@ -53,13 +53,12 @@ async def caldav_calendars(request: Request) -> Response:
 
 
 @router.get("/api/calendar/sources", response_class=HTMLResponse)
-async def calendar_sources_list(request: Request) -> Response:
+async def calendar_sources_list(request: Request, manager: Calendar) -> Response:
     """Return htmx fragment listing all calendar sources."""
     user = _get_session_user(request)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    manager = getattr(request.app.state, "calendar_manager", None)
     if not manager:
         return templates.TemplateResponse(request, "fragments/calendar_unavailable.html", {})
 
@@ -77,6 +76,7 @@ async def calendar_sources_list(request: Request) -> Response:
 @router.post("/api/calendar/sources", response_class=HTMLResponse)
 async def calendar_source_add(
     request: Request,
+    manager: Calendar,
     source_type: str = Form(...),
     name: str = Form(""),
     url: str = Form(...),
@@ -90,7 +90,6 @@ async def calendar_source_add(
     if _user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    manager = getattr(request.app.state, "calendar_manager", None)
     if not manager:
         return HTMLResponse('<p class="text-sm text-red-500">Kalender-Manager nicht verfuegbar.</p>')
 
@@ -134,7 +133,7 @@ async def calendar_source_add(
 
 
 @router.delete("/api/calendar/sources/{source_id}", response_class=HTMLResponse)
-async def calendar_source_remove(request: Request, source_id: int) -> Response:
+async def calendar_source_remove(request: Request, source_id: int, manager: Calendar) -> Response:
     """Remove a calendar source (CASCADE deletes events)."""
     _user, error = await _require_auth_and_csrf(request)
     if error:
@@ -142,21 +141,20 @@ async def calendar_source_remove(request: Request, source_id: int) -> Response:
     if _user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    manager = getattr(request.app.state, "calendar_manager", None)
     if not manager:
         return HTMLResponse('<p class="text-sm text-red-500">Kalender-Manager nicht verfuegbar.</p>')
 
     uid = _user["uid"]
     removed = await manager.remove_source(source_id, user_id=uid)
     sources = await manager.get_sources(user_id=uid)
-    ctx = {"sources": sources}
+    ctx: dict[str, object] = {"sources": sources}
     if not removed:
         ctx["error"] = "Quelle nicht gefunden."
     return templates.TemplateResponse(request, "fragments/calendar_sources.html", ctx)
 
 
 @router.post("/api/calendar/sources/{source_id}/sync", response_class=HTMLResponse)
-async def calendar_source_sync(request: Request, source_id: int) -> Response:
+async def calendar_source_sync(request: Request, source_id: int, manager: Calendar) -> Response:
     """Sync a single calendar source."""
     _user, error = await _require_auth_and_csrf(request)
     if error:
@@ -164,7 +162,6 @@ async def calendar_source_sync(request: Request, source_id: int) -> Response:
     if _user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    manager = getattr(request.app.state, "calendar_manager", None)
     if not manager:
         return HTMLResponse('<p class="text-sm text-red-500">Kalender-Manager nicht verfuegbar.</p>')
 

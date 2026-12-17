@@ -1,23 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Vikunja (per-user task management) routes."""
 
-import logging
-
-import asyncpg  # FK violation handling requires cookie deletion (web concern)
 from fastapi import Depends, Form, Request, Response
 from fastapi.responses import HTMLResponse
 
 from ...actions.vikunja_setup import VikunjaSetupAction
+from ...user_store import UserUnavailable
 from ._core import (
-    SESSION_COOKIE_NAME,
+    _invalid_session,
     _get_session_user,
     _require_auth_and_csrf,
     router,
     templates,
 )
 from ._deps import get_vikunja_setup
-
-logger = logging.getLogger(__name__)
 
 
 @router.get("/api/vikunja/status", response_class=HTMLResponse)
@@ -77,15 +73,8 @@ async def vikunja_connect(
                 "vikunja_error": str(e),
             },
         )
-    except asyncpg.ForeignKeyViolationError:
-        logger.warning("FK violation: user_id=%s not in users table", user["uid"])
-        response = HTMLResponse(
-            '<p class="text-sm text-red-500">Sitzung ungueltig &ndash; bitte erneut einloggen.</p>',
-            status_code=401,
-            headers={"HX-Redirect": "/ui/login"},
-        )
-        response.delete_cookie(SESSION_COOKIE_NAME)
-        return response
+    except UserUnavailable:
+        return _invalid_session(user["uid"])
 
     return templates.TemplateResponse(
         request,

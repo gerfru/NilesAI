@@ -14,6 +14,7 @@ from ._core import (
     router,
     templates,
 )
+from ._deps import ActiveSettings, Weather
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 @router.get("/api/weather/location-search", response_class=HTMLResponse)
 async def weather_location_search(
     request: Request,
+    weather_action: Weather,
     q: str = Query(default="", min_length=2, max_length=100),
 ) -> Response:
     """Proxy location search via Open-Meteo Geocoding API, return HTMX fragment."""
@@ -30,8 +32,6 @@ async def weather_location_search(
 
     if len(q.strip()) < 2:
         return HTMLResponse("")
-
-    weather_action = request.app.state.weather_action
 
     try:
         results = await weather_action.search_locations(q)
@@ -67,6 +67,8 @@ async def weather_location_search(
 @router.post("/api/weather/location", response_class=HTMLResponse)
 async def weather_location_set(
     request: Request,
+    settings: ActiveSettings,
+    weather_action: Weather,
     latitude: str = Form(...),
     longitude: str = Form(...),
     location_name: str = Form(""),
@@ -75,9 +77,6 @@ async def weather_location_set(
     _user, error = await _require_auth_and_csrf(request)
     if error:
         return error
-
-    settings = request.app.state.settings
-    weather_action = request.app.state.weather_action
 
     try:
         new_settings = await weather_action.set_location(latitude, longitude, location_name, settings)
@@ -104,14 +103,11 @@ async def weather_location_set(
 
 
 @router.post("/api/weather/location/remove", response_class=HTMLResponse)
-async def weather_location_remove(request: Request) -> Response:
+async def weather_location_remove(request: Request, settings: ActiveSettings, weather_action: Weather) -> Response:
     """Remove weather location configuration."""
     _user, error = await _require_auth_and_csrf(request)
     if error:
         return error
-
-    settings = request.app.state.settings
-    weather_action = request.app.state.weather_action
 
     new_settings = await weather_action.remove_location(settings)
     settings.weather_latitude = new_settings.weather_latitude

@@ -11,6 +11,10 @@ from niles.types import UserInfo, UserListItem, UserWithHash
 logger = logging.getLogger(__name__)
 
 
+class UserUnavailable(Exception):
+    """The user no longer exists when saving a user-owned record."""
+
+
 class UserStore:
     """Manage users in PostgreSQL (Google OAuth + password auth)."""
 

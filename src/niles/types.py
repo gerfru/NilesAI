@@ -13,21 +13,13 @@ if TYPE_CHECKING:
     import asyncpg
 
     from niles.actions.admin import AdminAction
-    from niles.actions.briefing import BriefingGenerator
-    from niles.actions.contacts import ContactsAction
     from niles.actions.signal import SignalAction
-    from niles.actions.vikunja_setup import VikunjaSetupAction
-    from niles.actions.weather import WeatherAction
     from niles.actions.whatsapp import WhatsAppAction
-    from niles.actions.whatsapp_setup import WhatsAppSetupAction
     from niles.agent.core import NilesAgent
     from niles.config import Settings
     from niles.http_clients import HttpClients
     from niles.settings_store import SettingsStore
     from niles.signal_store import SignalMessageStore
-    from niles.sync.caldav import CalDAVSync
-    from niles.sync.carddav_manager import CardDAVSourceManager
-    from niles.sync.manager import CalendarSourceManager
     from niles.user_store import UserStore
     from niles.vikunja_provisioning import VikunjaProvisioner
     from niles.vikunja_store import VikunjaCredentialStore
@@ -159,21 +151,13 @@ class AppState(Protocol):
     settings: Settings
     pool: asyncpg.Pool
     agent: NilesAgent
-    contacts_action: ContactsAction
     whatsapp_action: WhatsAppAction
     settings_store: SettingsStore
-    weather_action: WeatherAction
     user_store: UserStore
     admin_action: AdminAction
-    caldav: CalDAVSync | None
-    calendar_manager: CalendarSourceManager
     wa_store: WhatsAppSessionStore
-    carddav_manager: CardDAVSourceManager
     vikunja_store: VikunjaCredentialStore
-    vikunja_setup_action: VikunjaSetupAction
-    wa_setup_action: WhatsAppSetupAction
     vikunja_provisioner: VikunjaProvisioner | None
-    briefing_generator: BriefingGenerator
     signal_action: SignalAction | None
     signal_store: SignalMessageStore | None
     http_clients: HttpClients

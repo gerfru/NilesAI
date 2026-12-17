@@ -13,7 +13,7 @@ class WhatsAppSetupAction:
     """Manage per-user WhatsApp instances (connect/disconnect/status).
 
     Orchestrates Evolution API calls + session store persistence.
-    Routes handle HTTP concerns (CSRF, auth, templates, FK violations).
+    Routes handle HTTP concerns (CSRF, auth, templates, invalid sessions).
     """
 
     def __init__(
@@ -73,7 +73,7 @@ class WhatsAppSetupAction:
         via Evolution API, upserts session in DB.
 
         Returns dict with keys: wa_status, wa_qr, wa_phone.
-        Raises asyncpg.ForeignKeyViolationError if user_id is invalid
+        Raises UserUnavailable if user_id is invalid
         (route handles this with cookie deletion + redirect).
         """
         instance_name = f"niles-wa-{user_id}"
@@ -92,7 +92,6 @@ class WhatsAppSetupAction:
         else:
             qr_base64 = result.get("qrcode", {}).get("base64", "")
 
-        # May raise asyncpg.ForeignKeyViolationError — caller handles it
         await self.wa_store.upsert_session(user_id, instance_name, status="connecting")
 
         return {"wa_status": "connecting", "wa_qr": qr_base64, "wa_phone": ""}

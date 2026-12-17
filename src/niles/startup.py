@@ -33,7 +33,7 @@ from .contact_store import ContactStore
 from .crypto import FieldEncryptor
 from .event_store import EventStore
 from .http_clients import HttpClients
-from .jobs.briefing import send_daily_briefing, send_weekly_briefing
+from .jobs.briefing import BriefingDelivery, send_daily_briefing, send_weekly_briefing
 from .mcp.client import MCPManager
 from .chat_store import ChatStore
 from .project_store import ProjectStore
@@ -135,10 +135,13 @@ class StartupContext:
     agent: NilesAgent
     whatsapp_action: WhatsAppAction
     shutdown_event: asyncio.Event
+    briefing: BriefingDelivery
+    carddav_manager: CardDAVSourceManager
+    weather_action: WeatherAction
+    contacts_action: ContactsAction
     signal_store: SignalMessageStore | None = None
 
     # Managers
-    carddav_manager: CardDAVSourceManager | None = None
     caldav_sync: CalDAVSync | None = None
     calendar_manager: CalendarSourceManager | None = None
     http_clients: HttpClients | None = None
@@ -146,15 +149,12 @@ class StartupContext:
 
     # Actions
     admin_action: AdminAction | None = None
-    weather_action: WeatherAction | None = None
-    contacts_action: ContactsAction | None = None
     wa_setup_action: WhatsAppSetupAction | None = None
     vikunja_setup_action: VikunjaSetupAction | None = None
     vikunja_provisioner: object | None = None
     signal_action: SignalAction | None = None
     signal_setup_action: SignalSetupAction | None = None
     calendar_action: CalendarAction | None = None
-    briefing_generator: BriefingGenerator | None = None
 
     # Scheduler & tasks
     jobs: BackgroundJobs = field(default_factory=BackgroundJobs)
@@ -329,10 +329,8 @@ async def setup_stores(
     }
 
 
-async def setup_scheduler(
-    app_state: Any, settings: Settings, stores: dict[str, Any], jobs: BackgroundJobs
-) -> dict[str, Any]:
-    """Create APScheduler and register CardDAV, Calendar, and Briefing jobs."""
+async def setup_scheduler(settings: Settings, stores: dict[str, Any], jobs: BackgroundJobs) -> dict[str, Any]:
+    """Create APScheduler and register sync and history jobs."""
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
     scheduler = AsyncIOScheduler()
@@ -392,39 +390,6 @@ async def setup_scheduler(
         vikunja_client=http_clients.general,
     )
 
-    if settings.feature_briefing_daily:
-        hour, minute = _parse_briefing_time(settings.briefing_daily_time)
-        scheduler.add_job(
-            jobs.scheduled(send_daily_briefing),
-            "cron",
-            args=[app_state],
-            day_of_week="mon-fri",
-            hour=hour,
-            minute=minute,
-            id="briefing_daily",
-            max_instances=1,
-            misfire_grace_time=600,
-            timezone=settings.timezone,
-        )
-        logger.info("Daily briefing scheduled Mo-Fr at %02d:%02d", hour, minute)
-
-    if settings.feature_briefing_weekly:
-        hour, minute = _parse_briefing_time(settings.briefing_weekly_time)
-        scheduler.add_job(
-            jobs.scheduled(send_weekly_briefing),
-            "cron",
-            args=[app_state],
-            day_of_week="mon",
-            hour=hour,
-            minute=minute,
-            id="briefing_weekly",
-            max_instances=1,
-            misfire_grace_time=600,
-            timezone=settings.timezone,
-        )
-        logger.info("Weekly briefing scheduled Mon at %02d:%02d", hour, minute)
-
-    # Conversation history pruning (weekly, Sunday 04:00)
     history = stores["history"]
     scheduler.add_job(
         jobs.scheduled(history.prune),
@@ -444,6 +409,41 @@ async def setup_scheduler(
         "calendar_action": calendar_action,
         "briefing_generator": briefing_generator,
     }
+
+
+def schedule_briefings(scheduler: Any, jobs: BackgroundJobs, briefing: BriefingDelivery) -> None:
+    settings = briefing.settings
+    if settings.feature_briefing_daily:
+        hour, minute = _parse_briefing_time(settings.briefing_daily_time)
+        scheduler.add_job(
+            jobs.scheduled(send_daily_briefing),
+            "cron",
+            args=[briefing],
+            day_of_week="mon-fri",
+            hour=hour,
+            minute=minute,
+            id="briefing_daily",
+            max_instances=1,
+            misfire_grace_time=600,
+            timezone=settings.timezone,
+        )
+        logger.info("Daily briefing scheduled Mo-Fr at %02d:%02d", hour, minute)
+
+    if settings.feature_briefing_weekly:
+        hour, minute = _parse_briefing_time(settings.briefing_weekly_time)
+        scheduler.add_job(
+            jobs.scheduled(send_weekly_briefing),
+            "cron",
+            args=[briefing],
+            day_of_week="mon",
+            hour=hour,
+            minute=minute,
+            id="briefing_weekly",
+            max_instances=1,
+            misfire_grace_time=600,
+            timezone=settings.timezone,
+        )
+        logger.info("Weekly briefing scheduled Mon at %02d:%02d", hour, minute)
 
 
 async def setup_mcp_and_actions(
