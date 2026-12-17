@@ -19,8 +19,8 @@ from ._core import (
     _get_session_user,
     _require_auth_and_csrf,
     _require_auth_page,
+    _resolve_active_chat,
     _resolve_channel,
-    _user_chat_id,
     router,
     templates,
 )
@@ -84,6 +84,7 @@ async def _fetch_wa_history(
 async def chat_page(
     request: Request,
     channel: str = Query(default="web"),
+    chat: str = Query(default=""),
 ) -> Response:
     """Chat page with channel selection and per-user conversation history."""
     user, error = await _require_auth_page(request)
@@ -92,6 +93,7 @@ async def chat_page(
     assert user is not None
 
     wa_store = getattr(request.app.state, "wa_store", None)
+    chat_store = request.app.state.chat_store
 
     # Fetch session once, reuse for channel resolution and tab visibility
     wa_session = None
@@ -100,7 +102,13 @@ async def chat_page(
 
     settings = request.app.state.settings
     signal_phone = settings.signal_phone_number if settings.signal_api_url else ""
-    chat_id, readonly = await _resolve_channel(user, channel, wa_store, wa_session, signal_phone=signal_phone)
+    chat_id, readonly = await _resolve_channel(
+        user, channel, wa_store, wa_session, signal_phone=signal_phone, chat_store=chat_store, chat_param=chat
+    )
+
+    # Sidebar: the user's web chats, with the active one highlighted.
+    chats = await chat_store.list_for_user(user["uid"])
+    active_chat = chat_id if channel == "web" else ""
 
     # WhatsApp: fetch from Evolution API (source of truth for WA messages)
     if channel == "whatsapp" and wa_session and wa_session.get("phone_number"):
@@ -134,6 +142,8 @@ async def chat_page(
             "user": user,
             "channel": channel if not readonly or channel in ("whatsapp", "signal") else "web",
             "readonly": readonly,
+            "chats": chats,
+            "active_chat": active_chat,
             "available_channels": available_channels,
             "vikunja_url": settings.vikunja_public_url or "",
             "feature_search": settings.feature_search,
@@ -149,6 +159,7 @@ async def chat_history(
     request: Request,
     offset: int = Query(default=0, ge=0),
     channel: str = Query(default="web"),
+    chat: str = Query(default=""),
 ) -> Response:
     """Load older chat messages (pagination), channel-aware."""
     user = _get_session_user(request)
@@ -172,7 +183,8 @@ async def chat_history(
         else:
             messages, has_more = [], False
     else:
-        chat_id, _readonly = await _resolve_channel(user, channel, wa_store)
+        chat_store = request.app.state.chat_store
+        chat_id, _readonly = await _resolve_channel(user, channel, wa_store, chat_store=chat_store, chat_param=chat)
         history = request.app.state.history
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE, offset=offset)
         has_more = len(messages) == _CHAT_PAGE_SIZE
@@ -185,12 +197,18 @@ async def chat_history(
             "next_offset": offset + _CHAT_PAGE_SIZE,
             "user": user,
             "channel": channel,
+            "chat": chat,
         },
     )
 
 
 @router.post("/api/chat", response_class=HTMLResponse)
-async def chat_send(request: Request, message: str = Form(...), web_search: bool = Form(default=True)) -> Response:
+async def chat_send(
+    request: Request,
+    message: str = Form(...),
+    web_search: bool = Form(default=True),
+    chat: str = Form(default=""),
+) -> Response:
     """Process a chat message, return HTML fragment with user + assistant bubbles."""
     user, error = await _require_auth_and_csrf(request)
     if error:
@@ -200,7 +218,9 @@ async def chat_send(request: Request, message: str = Form(...), web_search: bool
     if len(message) > 2000:
         return Response(status_code=400, content="Nachricht zu lang (max. 2000 Zeichen).")
 
-    chat_id = _user_chat_id(user)
+    chat_store = request.app.state.chat_store
+    chat_id = await _resolve_active_chat(chat_store, user, chat)
+    await chat_store.maybe_set_title(user["uid"], chat_id, message)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     # ISO timestamp for client-side local-time formatting
@@ -217,6 +237,8 @@ async def chat_send(request: Request, message: str = Form(...), web_search: bool
     except Exception:
         logger.exception("Agent error processing web chat message")
         response_text = "Entschuldigung, es ist ein Fehler aufgetreten. Bitte versuche es erneut."
+
+    await chat_store.touch(chat_id)
 
     return templates.TemplateResponse(
         request,
@@ -282,6 +304,7 @@ async def chat_stream(
     message: str = Form(...),
     web_search: bool = Form(default=True),
     notion_search: bool = Form(default=False),
+    chat: str = Form(default=""),
 ) -> Response:
     """Process a chat message via SSE streaming.
 
@@ -309,7 +332,9 @@ async def chat_stream(
         if retriever:
             enriched_message = await _enrich_with_notion_context(message, retriever)
 
-    chat_id = _user_chat_id(user)
+    chat_store = request.app.state.chat_store
+    chat_id = await _resolve_active_chat(chat_store, user, chat)
+    await chat_store.maybe_set_title(user["uid"], chat_id, message)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     event = {
@@ -336,6 +361,7 @@ async def chat_stream(
                     return
                 data = json.dumps(item, ensure_ascii=False)
                 yield f"data: {data}\n\n"
+            await chat_store.touch(chat_id)
         except Exception:
             logger.exception("Agent streaming error")
             err = json.dumps({"type": "chunk", "text": "Entschuldigung, ein Fehler ist aufgetreten."})
@@ -352,14 +378,62 @@ async def chat_stream(
 
 
 @router.post("/api/chat/clear", response_class=HTMLResponse)
-async def chat_clear(request: Request) -> Response:
-    """Clear chat history for current user."""
+async def chat_clear(request: Request, chat: str = Form(...)) -> Response:
+    """Archive the active chat (soft-delete), then reload onto another chat."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    chat_id = _user_chat_id(user)
-    history = request.app.state.history
-    await history.clear(chat_id)
-    return HTMLResponse("")
+    chat_store = request.app.state.chat_store
+    await chat_store.archive(user["uid"], chat)
+    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat"})
+
+
+@router.post("/api/chats", response_class=HTMLResponse)
+async def chat_create(request: Request) -> Response:
+    """Create a new empty chat and switch to it."""
+    user, error = await _require_auth_and_csrf(request)
+    if error:
+        return error
+    assert user is not None
+
+    chat_store = request.app.state.chat_store
+    chat_id = await chat_store.create(user["uid"])
+    return HTMLResponse("", headers={"HX-Redirect": f"/ui/chat?chat={chat_id}"})
+
+
+def _render_chat_list(request: Request, user: dict, chats: list, active_chat: str) -> Response:
+    """Render the sidebar chat-list fragment."""
+    return templates.TemplateResponse(
+        request,
+        "fragments/chat_list.html",
+        {"chats": chats, "active_chat": active_chat, "user": user},
+    )
+
+
+@router.patch("/api/chats/{chat_id}", response_class=HTMLResponse)
+async def chat_rename(request: Request, chat_id: str, title: str = Form(...)) -> Response:
+    """Rename a chat; returns the refreshed sidebar list."""
+    user, error = await _require_auth_and_csrf(request)
+    if error:
+        return error
+    assert user is not None
+
+    chat_store = request.app.state.chat_store
+    await chat_store.rename(user["uid"], chat_id, title)
+    chats = await chat_store.list_for_user(user["uid"])
+    return _render_chat_list(request, user, chats, chat_id)
+
+
+@router.post("/api/chats/{chat_id}/archive", response_class=HTMLResponse)
+async def chat_archive(request: Request, chat_id: str) -> Response:
+    """Archive a chat (soft-delete) from the sidebar, then reload."""
+    user, error = await _require_auth_and_csrf(request)
+    if error:
+        return error
+    assert user is not None
+
+    chat_store = request.app.state.chat_store
+    await chat_store.archive(user["uid"], chat_id)
+    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat"})

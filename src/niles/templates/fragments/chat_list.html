@@ -1,0 +1,8 @@
+{# Sidebar chat list. Expects `chats` (list[ChatInfo]) + `active_chat`. #}
+<ul id="chat-list" class="flex flex-col gap-0.5">
+    {% for chat in chats %}
+    {% include "fragments/chat_item.html" %}
+    {% else %}
+    <li class="px-2 py-2 text-sm text-zinc-400 dark:text-zinc-500 italic">Noch keine Chats.</li>
+    {% endfor %}
+</ul>

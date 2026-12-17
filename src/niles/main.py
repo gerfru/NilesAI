@@ -139,6 +139,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.contacts_action = actions["contacts_action"]
     app.state.whatsapp_action = actions["whatsapp_action"]
     app.state.history = stores["history"]
+    app.state.chat_store = stores["chat_store"]
     app.state.settings_store = stores["settings_store"]
     app.state.settings_action = stores["settings_action"]
     app.state.weather_action = stores["weather_action"]
@@ -188,6 +189,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool=pool,
         memory=stores["memory"],
         history=stores["history"],
+        chat_store=stores["chat_store"],
         user_store=stores["user_store"],
         wa_store=stores["wa_store"],
         vikunja_store=stores["vikunja_store"],

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from niles.actions.whatsapp import WhatsAppAction
     from niles.actions.whatsapp_setup import WhatsAppSetupAction
     from niles.agent.core import NilesAgent
+    from niles.chat_store import ChatStore
     from niles.config import Settings
     from niles.http_clients import HttpClients
     from niles.memory.history import ConversationHistory
@@ -137,6 +138,15 @@ class ConversationMessage(TypedDict):
     timestamp: str
 
 
+class ChatInfo(TypedDict):
+    """Named conversation thread returned by ChatStore."""
+
+    id: str  # UUID
+    chat_id: str  # key used in conversations.chat_id
+    title: str
+    updated_at: Any  # datetime
+
+
 # ---------------------------------------------------------------------------
 # AppState Protocol
 # ---------------------------------------------------------------------------
@@ -151,6 +161,7 @@ class AppState(Protocol):
     contacts_action: ContactsAction
     whatsapp_action: WhatsAppAction
     history: ConversationHistory
+    chat_store: ChatStore
     settings_store: SettingsStore
     settings_action: SettingsAction
     weather_action: WeatherAction
