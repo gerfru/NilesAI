@@ -159,7 +159,7 @@ async def _start(
     actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool, resources)
 
     # Notion RAG pipeline
-    notion = await setup_notion_rag(pool, settings, actions["agent"], sched["scheduler"], resources)
+    notion = await setup_notion_rag(stores["notion_store"], settings, actions["agent"], sched["scheduler"], resources)
 
     # Wire app.state for route handlers
     app.state.settings = settings

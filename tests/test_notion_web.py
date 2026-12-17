@@ -201,6 +201,7 @@ class TestNotionConnect:
 
             await notion_connect(request, token="ntn_valid_token_here")
 
+        MockSync.assert_called_once_with(request.app.state.notion_store, "ntn_valid_token_here")
         settings_store.enable_notion.assert_awaited_once_with("ntn_valid_token_here")
         mock_sync_inst.close.assert_awaited_once()
         scheduler.add_job.assert_not_called()

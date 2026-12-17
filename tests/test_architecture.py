@@ -10,15 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "niles"
-LEGACY_SQL = {
-    "actions.notion": 1,
-    "sync.notion": 3,
-    "sync.notion_embeddings": 7,
-}
 LEGACY_DRIVERS = {
-    "actions.notion",
-    "sync.notion",
-    "sync.notion_embeddings",
     "sources.web._vikunja",
     "sources.web._whatsapp",
 }
@@ -106,7 +98,7 @@ def test_data_access_boundary(modules):
         if module != "cli" and any(target.split(".")[0] == "asyncpg" for target in imports.imports):
             drivers.add(module)
         queries.update(module for node in ast.walk(tree) if isinstance(node, ast.Call) and is_query(node))
-    assert dict(queries) == LEGACY_SQL, "Move new SQL to Stores; remove obsolete exceptions after migration"
+    assert not queries, f"Move SQL to Stores: {dict(queries)}"
     assert drivers == LEGACY_DRIVERS
 
 

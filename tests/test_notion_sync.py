@@ -8,6 +8,7 @@ import httpx
 import pytest
 from notion_client.errors import APIErrorCode, APIResponseError
 
+from niles.notion_store import NotionStore
 from niles.sync.notion import NotionSync, _TEXT_BLOCK_TYPES
 
 
@@ -63,7 +64,7 @@ def _sync(pool=None):
             "niles.sync.notion.AsyncClient",
             lambda auth: MagicMock(),
         )
-        sync = NotionSync(p, "ntn_test_token")
+        sync = NotionSync(NotionStore(p), "ntn_test_token")
     sync._client = AsyncMock()
     return sync, p
 

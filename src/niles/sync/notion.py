@@ -5,9 +5,10 @@ import hashlib
 import logging
 from datetime import datetime
 
-import asyncpg
 from notion_client import AsyncClient
 from notion_client.errors import APIResponseError
+
+from ..notion_store import NotionStore
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +37,8 @@ _MAX_DEPTH = 5
 class NotionSync:
     """Synchronizes Notion workspace content into PostgreSQL."""
 
-    def __init__(self, pool: asyncpg.Pool, token: str):
-        self._pool = pool
+    def __init__(self, store: NotionStore, token: str):
+        self._store = store
         self._client = AsyncClient(auth=token)
         self._stats = {"pages_synced": 0, "pages_unchanged": 0, "errors": 0}
 
@@ -96,10 +97,7 @@ class NotionSync:
         last_edited = datetime.fromisoformat(last_edited_str) if last_edited_str else None
 
         # Quick check: skip if last_edited hasn't changed
-        existing = await self._pool.fetchrow(
-            "SELECT last_edited, content_md5 FROM notion_pages WHERE id = $1",
-            page_id,
-        )
+        existing = await self._store.page_version(page_id)
         if existing and existing["last_edited"] and last_edited:
             if existing["last_edited"] == last_edited:
                 self._stats["pages_unchanged"] += 1
@@ -115,27 +113,10 @@ class NotionSync:
         # Skip if content hasn't actually changed
         if existing and existing["content_md5"] == content_md5:
             self._stats["pages_unchanged"] += 1
-            # Update last_edited but keep synced_at unchanged so
-            # embedded_at < synced_at doesn't re-trigger embedding
-            await self._pool.execute(
-                "UPDATE notion_pages SET last_edited = $2 WHERE id = $1",
-                page_id,
-                last_edited,
-            )
+            await self._store.update_last_edited(page_id, last_edited)
             return
 
-        # Upsert page (mark for re-embedding by setting embedded_at = NULL)
-        await self._pool.execute(
-            """
-            INSERT INTO notion_pages (id, title, parent_id, object_type,
-                                      content_text, content_md5, url,
-                                      last_edited, synced_at, embedded_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NULL)
-            ON CONFLICT (id) DO UPDATE SET
-                title = $2, parent_id = $3, object_type = $4,
-                content_text = $5, content_md5 = $6, url = $7,
-                last_edited = $8, synced_at = NOW(), embedded_at = NULL
-            """,
+        await self._store.upsert_page(
             page_id,
             title,
             self._extract_parent_id(page),

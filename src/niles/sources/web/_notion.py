@@ -105,7 +105,7 @@ async def _connect(request: Request, token: str) -> Response:
     # Test connection before persisting
     from ...sync.notion import NotionSync
 
-    test_sync = NotionSync(request.app.state.pool, token)
+    test_sync = NotionSync(request.app.state.notion_store, token)
     try:
         ok, message = await test_sync.test_connection()
     finally:

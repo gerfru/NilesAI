@@ -534,7 +534,7 @@ async def setup_mcp_and_actions(
 
 
 async def setup_notion_rag(
-    pool: asyncpg.Pool, settings: Settings, agent: NilesAgent, scheduler: Any, resources: AsyncExitStack
+    store: NotionStore, settings: Settings, agent: NilesAgent, scheduler: Any, resources: AsyncExitStack
 ) -> dict[str, Any]:
     """Initialize Notion RAG pipeline (sync, embeddings, retrieval) if enabled."""
     result = {
@@ -564,17 +564,17 @@ async def setup_notion_rag(
         max_tokens=settings.notion_summary_max_tokens,
     )
     clients.push_async_callback(notion_summarizer.close)
-    notion_sync = NotionSync(pool, settings.notion_token)
+    notion_sync = NotionSync(store, settings.notion_token)
     clients.push_async_callback(notion_sync.close)
     notion_embedder = NotionEmbeddingPipeline(
-        pool=pool,
+        store=store,
         embedder=ollama_embedder,
         chunk_size=settings.notion_chunk_size,
         chunk_overlap=settings.notion_chunk_overlap,
         summarizer=notion_summarizer,
     )
     notion_retriever = NotionRetriever(
-        pool=pool,
+        store=store,
         embedder=ollama_embedder,
         similarity_threshold=settings.notion_similarity_threshold,
     )

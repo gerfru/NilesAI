@@ -4,6 +4,7 @@ import pytest
 import pytest_asyncio
 
 from niles.actions.notion import NotionRetriever
+from niles.notion_store import NotionStore
 from niles.sync.ollama_embedder import OllamaEmbedder
 
 from .conftest import OLLAMA_BASE_URL, SingleConnectionPool
@@ -18,6 +19,31 @@ async def embedder(ollama_available):
     emb = OllamaEmbedder(ollama_base_url=ollama_url)
     yield emb
     await emb.close()
+
+
+class TestNotionStore:
+    async def test_version_and_vector_lifecycle(self, pool_in_tx, db_conn):
+        await db_conn.execute("SET LOCAL enable_indexscan = OFF")
+        store = NotionStore(pool_in_tx)
+        page_id = "store-lifecycle"
+        vector = [1.0] + [0.0] * 767
+        await store.upsert_page(page_id, "Manual", None, "page", "First", "one", "/manual", None)
+        assert (await store.page_version(page_id))["content_md5"] == "one"
+        assert page_id in {row["id"] for row in await store.pending_pages(200)}
+        await store.upsert_embedding(page_id, 1, 0, "First", vector, "Manual", "# Intro")
+        await store.upsert_embedding(page_id, 1, 0, "Updated", vector, "Manual", "# Setup")
+        await store.mark_embedded(page_id)
+        await store.update_last_edited(page_id, None)
+        assert page_id not in {row["id"] for row in await store.pending_pages(200)}
+        matches = await store.search_candidates(vector, 0.9, 5)
+        assert [(r["chunk_text"], r["heading_context"]) for r in matches if r["page_id"] == page_id] == [
+            ("Updated", "# Setup")
+        ]
+        assert not await store.search_candidates(vector, 1.0, 5)
+        await store.upsert_page(page_id, "Manual", None, "page", "Second", "two", "/manual", None)
+        assert page_id in {row["id"] for row in await store.pending_pages(200)}
+        await store.clear_page_embeddings(page_id)
+        assert not any(r["page_id"] == page_id for r in await store.search_candidates(vector, 0.9, 5))
 
 
 class TestOllamaEmbedder:
@@ -40,7 +66,7 @@ class TestOllamaEmbedder:
 
 class TestNotionRetriever:
     async def test_search_empty_db(self, pool_in_tx, embedder):
-        retriever = NotionRetriever(pool_in_tx, embedder)
+        retriever = NotionRetriever(NotionStore(pool_in_tx), embedder)
         results = await retriever.search("test query")
         assert results == []
 
@@ -94,7 +120,7 @@ class TestNotionRetriever:
 
         # Search with a query that should match our unique document
         pool = SingleConnectionPool(db_conn)
-        retriever = NotionRetriever(pool, embedder, similarity_threshold=0.0)
+        retriever = NotionRetriever(NotionStore(pool), embedder, similarity_threshold=0.0)
         results = await retriever.search("Xylophon Reparatur Astronauten")
         # Our unique document must appear in the results
         titles = [r["page_title"] for r in results]
