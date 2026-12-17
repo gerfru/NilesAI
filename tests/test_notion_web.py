@@ -1,5 +1,6 @@
 """Tests for Notion web routes (sources/web/_notion.py)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from itsdangerous import URLSafeTimedSerializer
@@ -67,7 +68,10 @@ def _make_request(
     request.app.state.settings = settings or _make_settings()
     request.app.state.pool = pool or AsyncMock()
     request.app.state.settings_store = settings_store or AsyncMock()
+    if settings_store is None:
+        request.app.state.settings_store.get_all.return_value = {}
     request.app.state.user_store = AsyncMock()
+    request.app.state.user_store.get_by_id.return_value = dict(_TEST_USER)
     request.app.state.agent = agent or AsyncMock()
     request.app.state.scheduler = scheduler
     request.app.state.notion_store = notion_store or AsyncMock()
@@ -157,6 +161,7 @@ class TestNotionConnect:
             patch("niles.sources.web._notion.templates") as mock_tpl,
         ):
             mock_sync = MockSync.return_value
+            mock_sync.close = AsyncMock()
             mock_sync.test_connection = AsyncMock(return_value=(False, "Invalid API token"))
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
             await notion_connect(request, token="ntn_invalid")
@@ -186,27 +191,36 @@ class TestNotionConnect:
 
         with (
             patch("niles.sync.notion.NotionSync") as MockSync,
-            patch("niles.sync.notion_embeddings.NotionEmbeddingPipeline"),
-            patch("niles.sync.ollama_embedder.OllamaEmbedder"),
-            patch("niles.sync.notion_summarizer.NotionSummarizer"),
-            patch("niles.actions.notion.NotionRetriever"),
             patch("niles.sources.web._notion.templates") as mock_tpl,
-            patch("niles.sources.web._notion.asyncio") as mock_asyncio,
         ):
             mock_sync_inst = MockSync.return_value
+            mock_sync_inst.close = AsyncMock()
             mock_sync_inst.test_connection = AsyncMock(return_value=(True, "Verbunden. 5+ Seiten zugaenglich."))
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
 
             await notion_connect(request, token="ntn_valid_token_here")
 
-        # Should persist settings
-        assert settings_store.set.call_count == 2
+        settings_store.enable_notion.assert_awaited_once_with("ntn_valid_token_here")
+        mock_sync_inst.close.assert_awaited_once()
+        scheduler.add_job.assert_not_called()
+        assert not request.app.state.settings.feature_notion
+        assert request.app.state.notion_retriever is None
+        settings_store.get_all.return_value = {"feature_notion": True, "notion_token": "ntn_valid_token_here"}
+        response = await notion_status(request)
+        assert "Neustart erforderlich" in response.body.decode()
+        assert "ntn_valid_token_here" not in response.body.decode()
 
-        # Should register scheduler job
-        scheduler.add_job.assert_called_once()
-
-        # Should fire initial sync task
-        mock_asyncio.create_task.assert_called_once()
+    async def test_active_connection_must_be_disconnected_before_replacement(self):
+        request = _make_request(
+            cookies=_auth_cookies(),
+            headers=_csrf_headers(),
+            settings=_make_settings(feature_notion=True, notion_token="existing"),
+        )
+        request.app.state.notion_store.get_page_stats.return_value = {"cnt": 0, "last_sync": None}
+        request.app.state.notion_store.get_embedding_stats.return_value = []
+        response = await notion_connect(request, token="replacement")
+        assert "zuerst" in response.body.decode()
+        request.app.state.settings_store.enable_notion.assert_not_awaited()
 
     async def test_requires_csrf(self):
         # No CSRF headers
@@ -297,15 +311,13 @@ class TestNotionSyncTrigger:
             notion_embedder=mock_embedder,
         )
 
-        with (
-            patch("niles.sources.web._notion.templates") as mock_tpl,
-            patch("niles.sources.web._notion.asyncio") as mock_asyncio,
-        ):
+        with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
+            done = asyncio.Event()
+            mock_embedder.embed_pending.side_effect = done.set
             await notion_sync_trigger(request)
-
-        # Sync runs in background via create_task, not inline
-        mock_asyncio.create_task.assert_called_once()
+            await asyncio.wait_for(done.wait(), timeout=1)
+        mock_sync.sync_all.assert_awaited_once()
 
 
 # ---------- notion_search ----------------------------------------------------

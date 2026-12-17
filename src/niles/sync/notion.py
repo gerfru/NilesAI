@@ -41,6 +41,9 @@ class NotionSync:
         self._client = AsyncClient(auth=token)
         self._stats = {"pages_synced": 0, "pages_unchanged": 0, "errors": 0}
 
+    async def close(self) -> None:
+        await self._client.aclose()
+
     async def sync_all(self) -> dict:
         """Full sync: discover all pages, fetch content, upsert.
 

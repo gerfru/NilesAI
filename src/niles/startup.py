@@ -566,6 +566,7 @@ async def setup_notion_rag(
     )
     resources.push_async_callback(notion_summarizer.close)
     notion_sync = NotionSync(pool, settings.notion_token)
+    resources.push_async_callback(notion_sync.close)
     notion_embedder = NotionEmbeddingPipeline(
         pool=pool,
         embedder=ollama_embedder,
