@@ -267,6 +267,9 @@ Schema changes are managed by [Alembic](https://alembic.sqlalchemy.org/) with ra
 - Alembic runs as a standalone CLI tool with a sync connection (via `psycopg2`)
 - Niles Core runs async (via `asyncpg`) -- the two never share a connection
 - Schema version is tracked in the `alembic_version` table
+- Startup requires the complete set of database revisions to match the shipped Alembic heads.
+  Apply migrations before starting. `/ready` checks the revisions with a three-second timeout
+  and returns 503 on mismatch or database failure; `/health` only checks liveness.
 - Store `initialize()` methods contain only business logic, no `CREATE TABLE`
 
 ### Creating a New Migration

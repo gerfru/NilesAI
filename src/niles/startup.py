@@ -4,12 +4,14 @@
 import asyncio
 import logging
 import os
-import sys
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 import asyncpg
 import httpx
+from alembic.script import ScriptDirectory
 
 from .actions.admin import AdminAction
 from .actions.briefing import BriefingGenerator
@@ -120,8 +122,34 @@ class StartupContext:
     overrides: dict = field(default_factory=dict)
 
 
+@cache
+def expected_heads() -> frozenset[str]:
+    """Read the shipped migrations once, without connecting to the database."""
+    directory = Path(__file__).resolve().parents[2] / "alembic"
+    if not directory.is_dir():
+        directory = Path.cwd() / "alembic"
+    heads = frozenset(ScriptDirectory(str(directory)).get_heads())
+    if not heads:
+        raise RuntimeError("No Alembic migration heads found")
+    return heads
+
+
+async def schema_error(pool: asyncpg.Pool) -> str | None:
+    """Use a single bounded database round trip for connectivity and schema checks."""
+    try:
+        async with asyncio.timeout(3):
+            rows = await pool.fetch("SELECT version_num FROM alembic_version")
+    except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+        logger.warning("Database schema check failed: %s", type(exc).__name__)
+        return "alembic: unreachable"
+    if {row["version_num"] for row in rows} != expected_heads():
+        return "alembic: schema mismatch"
+    return None
+
+
 async def setup_database(settings: Settings) -> asyncpg.Pool:
     """Create the asyncpg connection pool and verify Alembic schema."""
+    heads = expected_heads()
     pool = await asyncpg.create_pool(
         host=settings.postgres_host,
         port=settings.postgres_port,
@@ -133,17 +161,10 @@ async def setup_database(settings: Settings) -> asyncpg.Pool:
     )
     logger.info("PostgreSQL pool created")
 
-    try:
-        alembic_version = await pool.fetchval("SELECT version_num FROM alembic_version LIMIT 1")
-    except asyncpg.PostgresError:
-        alembic_version = None
-    if alembic_version is None:
-        logger.error(
-            "No alembic_version found. Database migrations have not been applied. "
-            "Run 'python -m niles.migrate' or check entrypoint.sh."
-        )
-        sys.exit(1)
-    logger.info("Database schema version: %s", alembic_version)
+    if error := await schema_error(pool):
+        await pool.close()
+        raise RuntimeError(f"{error}. Check database connectivity and run 'python -m niles.migrate'.")
+    logger.info("Database schema versions: %s", sorted(heads))
 
     return pool
 
