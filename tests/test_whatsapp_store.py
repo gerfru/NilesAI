@@ -2,8 +2,10 @@
 
 from unittest.mock import AsyncMock
 
+import asyncpg
 import pytest
 
+from niles.user_store import UserUnavailable
 from niles.whatsapp_store import WhatsAppSessionStore
 
 _SESSION = {
@@ -73,6 +75,11 @@ class TestGetByPhone:
 
 
 class TestUpsertSession:
+    async def test_missing_user(self, store, pool):
+        pool.execute.side_effect = asyncpg.ForeignKeyViolationError()
+        with pytest.raises(UserUnavailable):
+            await store.upsert_session(999, "wa-user-999", "connecting")
+
     async def test_calls_execute_with_correct_args(self, store, pool):
         await store.upsert_session(1, "wa-user-1", "open", phone_number="+491234567")
         pool.execute.assert_called_once()

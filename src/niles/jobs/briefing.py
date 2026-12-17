@@ -2,18 +2,32 @@
 """Scheduled briefing jobs."""
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from niles.actions.briefing import BriefingGenerator
     from niles.config import Settings
-    from niles.types import AppState
+    from niles.actions.signal import SignalAction
+    from niles.actions.whatsapp import WhatsAppAction
+    from niles.whatsapp_store import WhatsAppSessionStore
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class BriefingDelivery:
+    """Shared inputs for manual and scheduled briefings."""
+
+    settings: "Settings"
+    briefing_generator: "BriefingGenerator"
+    wa_store: "WhatsAppSessionStore"
+    whatsapp_action: "WhatsAppAction"
+    signal_action: "SignalAction | None" = None
+
+
 async def _get_connected_session(
-    app_state: "AppState",
+    app_state: BriefingDelivery,
 ) -> tuple[str | None, str | None, int | None]:
     """Return (phone_number, instance_name, user_id) from a connected WhatsApp session.
 
@@ -33,7 +47,7 @@ async def _get_connected_session(
     return row["phone_number"], row["instance_name"], row["user_id"]
 
 
-async def _send_via_whatsapp(app_state: "AppState", message: str, number: str, instance: str | None) -> bool:
+async def _send_via_whatsapp(app_state: BriefingDelivery, message: str, number: str, instance: str | None) -> bool:
     """Send briefing message via WhatsApp using pre-resolved session. Returns True on success."""
     try:
         await app_state.whatsapp_action.send_message(to=number, text=message, instance=instance)
@@ -44,9 +58,9 @@ async def _send_via_whatsapp(app_state: "AppState", message: str, number: str, i
         return False
 
 
-async def _send_via_signal(app_state: "AppState", message: str) -> bool:
+async def _send_via_signal(app_state: BriefingDelivery, message: str) -> bool:
     """Send briefing message via Signal. Returns True on success."""
-    signal_action = getattr(app_state, "signal_action", None)
+    signal_action = app_state.signal_action
     if not signal_action or not app_state.settings.signal_phone_number:
         logger.info("Briefing: Signal nicht konfiguriert")
         return False
@@ -59,13 +73,15 @@ async def _send_via_signal(app_state: "AppState", message: str) -> bool:
         return False
 
 
-async def _send_briefing(app_state: "AppState", message: str, wa_number: str | None, wa_instance: str | None) -> bool:
+async def _send_briefing(
+    app_state: BriefingDelivery, message: str, wa_number: str | None, wa_instance: str | None
+) -> bool:
     """Send a briefing message via the configured channel(s).
 
     Respects settings.briefing_channel: whatsapp | signal | both.
     Returns True if at least one channel succeeded.
     """
-    channel = getattr(app_state.settings, "briefing_channel", "whatsapp")
+    channel = app_state.settings.briefing_channel
     sent_any = False
 
     if channel in ("whatsapp", "both") and wa_number:
@@ -85,7 +101,7 @@ def _refresh_weather_coords(briefing: "BriefingGenerator", settings: "Settings")
     briefing.weather_longitude = settings.weather_longitude
 
 
-async def send_daily_briefing(app_state: "AppState") -> bool:
+async def send_daily_briefing(app_state: BriefingDelivery) -> bool:
     """Generate and send the daily briefing.
 
     Called by APScheduler. Sends via the configured briefing channel.
@@ -104,7 +120,7 @@ async def send_daily_briefing(app_state: "AppState") -> bool:
     return await _send_briefing(app_state, message, number, instance)
 
 
-async def send_weekly_briefing(app_state: "AppState") -> bool:
+async def send_weekly_briefing(app_state: BriefingDelivery) -> bool:
     """Generate and send the weekly briefing.
 
     Called by APScheduler on Mondays, before the daily briefing.

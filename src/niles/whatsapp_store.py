@@ -7,6 +7,7 @@ from typing import cast
 import asyncpg
 
 from niles.types import WhatsAppSession
+from niles.user_store import UserUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -66,18 +67,21 @@ class WhatsAppSessionStore:
         phone_number: str | None = None,
     ) -> None:
         """Create or update a WhatsApp session."""
-        await self.pool.execute(
-            """
-            INSERT INTO whatsapp_sessions (user_id, instance_name, phone_number, status)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (user_id) DO UPDATE
-            SET instance_name = $2, phone_number = $3, status = $4, updated_at = NOW()
-            """,
-            user_id,
-            instance_name,
-            phone_number,
-            status,
-        )
+        try:
+            await self.pool.execute(
+                """
+                INSERT INTO whatsapp_sessions (user_id, instance_name, phone_number, status)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (user_id) DO UPDATE
+                SET instance_name = $2, phone_number = $3, status = $4, updated_at = NOW()
+                """,
+                user_id,
+                instance_name,
+                phone_number,
+                status,
+            )
+        except asyncpg.ForeignKeyViolationError as exc:
+            raise UserUnavailable(user_id) from exc
 
     async def update_status(
         self,

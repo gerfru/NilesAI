@@ -10,19 +10,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "niles"
-LEGACY_DRIVERS = {
-    "sources.web._vikunja",
-    "sources.web._whatsapp",
-}
 LEGACY_ROUTERS = {
     "_admin",
     "_auth",
-    "_briefing",
-    "_calendar",
-    "_contacts",
     "_core",
-    "_weather",
-    "_whatsapp",
 }
 
 
@@ -94,7 +85,7 @@ def test_data_access_boundary(modules):
             drivers.add(module)
         queries.update(module for node in ast.walk(tree) if isinstance(node, ast.Call) and is_query(node))
     assert not queries, f"Move SQL to Stores: {dict(queries)}"
-    assert drivers == LEGACY_DRIVERS
+    assert not drivers, f"Move asyncpg imports to Stores: {drivers}"
 
 
 def test_runtime_imports(modules):

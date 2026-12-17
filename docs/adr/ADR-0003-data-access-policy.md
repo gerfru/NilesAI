@@ -37,5 +37,7 @@ leak (the same root cause as the W2 fail-closed isolation fix).
 - `NotionStore` handles page versions, embedding persistence and vector search.
   Chunking, model calls and ranking stay outside the store. The fitness test
   allows no legacy SQL in application services.
-- The test tracks remaining driver imports by module. `memory/history.py` is a
+- No web driver exceptions remain. WhatsApp and Vikunja stores translate a missing
+  user on save into `UserUnavailable`; routes handle session expiry and redirect.
+  `memory/history.py` is a
   persistence adapter; migrations, startup probes and CLI setup are infrastructure.

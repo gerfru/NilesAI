@@ -2,7 +2,7 @@
 
 from unittest.mock import AsyncMock
 
-import asyncpg
+from niles.user_store import UserUnavailable
 import pytest
 
 from niles.actions.whatsapp_setup import WhatsAppSetupAction
@@ -168,12 +168,12 @@ class TestConnect:
 
     async def test_fk_violation_propagates(self):
         store = AsyncMock()
-        store.upsert_session.side_effect = asyncpg.ForeignKeyViolationError("insert violates FK")
+        store.upsert_session.side_effect = UserUnavailable(999)
         wa = AsyncMock()
         wa.create_instance.return_value = {"qrcode": {"base64": ""}}
         action = _make_action(wa_store=store, whatsapp_action=wa)
 
-        with pytest.raises(asyncpg.ForeignKeyViolationError):
+        with pytest.raises(UserUnavailable):
             await action.connect(999)
 
 

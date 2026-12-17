@@ -7,12 +7,13 @@ from fastapi import Request, Response
 from fastapi.responses import HTMLResponse
 
 from ._core import _require_admin, router, templates
+from ._deps import Briefing
 
 logger = logging.getLogger(__name__)
 
 
 @router.post("/api/briefing/test/{briefing_type}", response_class=HTMLResponse)
-async def briefing_test(request: Request, briefing_type: str) -> Response:
+async def briefing_test(request: Request, briefing_type: str, briefing: Briefing) -> Response:
     """Manually trigger a briefing (generate + send via WhatsApp)."""
     _user, error = await _require_admin(request)
     if error:
@@ -32,9 +33,9 @@ async def briefing_test(request: Request, briefing_type: str) -> Response:
 
     try:
         if briefing_type == "daily":
-            sent = await send_daily_briefing(request.app.state)
+            sent = await send_daily_briefing(briefing)
         else:
-            sent = await send_weekly_briefing(request.app.state)
+            sent = await send_weekly_briefing(briefing)
     except Exception:
         logger.exception("Manual briefing test failed")
         return templates.TemplateResponse(

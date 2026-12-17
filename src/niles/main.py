@@ -33,6 +33,7 @@ from .metrics import HTTP_DURATION, HTTP_REQUESTS
 
 from .errors import error_response
 from .config import Settings
+from .jobs.briefing import BriefingDelivery
 from .sources.signal import signal_listener
 from .sources.web import router as web_router
 from .sources.whatsapp import router as whatsapp_router
@@ -40,6 +41,7 @@ from .startup import (
     BackgroundJobs,
     StartupContext,
     schema_error,
+    schedule_briefings,
     setup_database,
     setup_encryptor,
     setup_mcp_and_actions,
@@ -153,10 +155,14 @@ async def _start(
     settings = stores["settings"]  # may include DB overrides
 
     # Scheduler + calendar + briefing
-    sched = await setup_scheduler(app.state, settings, stores, jobs)
+    sched = await setup_scheduler(settings, stores, jobs)
 
     # MCP servers, actions, agent
     actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool, resources)
+    briefing = BriefingDelivery(
+        settings, sched["briefing_generator"], stores["wa_store"], actions["whatsapp_action"], actions["signal_action"]
+    )
+    schedule_briefings(sched["scheduler"], jobs, briefing)
 
     # Notion RAG pipeline
     notion_jobs = await setup_notion_rag(
@@ -167,21 +173,13 @@ async def _start(
     app.state.settings = settings
     app.state.pool = pool
     app.state.agent = actions["agent"]
-    app.state.contacts_action = actions["contacts_action"]
     app.state.whatsapp_action = actions["whatsapp_action"]
     app.state.settings_store = stores["settings_store"]
-    app.state.weather_action = stores["weather_action"]
     app.state.user_store = stores["user_store"]
     app.state.admin_action = stores["admin_action"]
-    app.state.caldav = stores["caldav_sync"]
-    app.state.calendar_manager = stores["calendar_manager"]
     app.state.wa_store = stores["wa_store"]
-    app.state.carddav_manager = stores["carddav_manager"]
     app.state.vikunja_store = stores["vikunja_store"]
-    app.state.vikunja_setup_action = actions["vikunja_setup_action"]
-    app.state.wa_setup_action = actions["wa_setup_action"]
     app.state.vikunja_provisioner = stores["vikunja_provisioner"]
-    app.state.briefing_generator = sched["briefing_generator"]
     app.state.signal_action = actions["signal_action"]
     app.state.signal_store = actions["signal_store"]
     app.state.http_clients = stores["http_clients"]
@@ -234,7 +232,7 @@ async def _start(
         signal_action=actions["signal_action"],
         signal_setup_action=actions["signal_setup_action"],
         calendar_action=sched["calendar_action"],
-        briefing_generator=sched["briefing_generator"],
+        briefing=briefing,
         agent=actions["agent"],
         scheduler=sched["scheduler"],
         jobs=jobs,
