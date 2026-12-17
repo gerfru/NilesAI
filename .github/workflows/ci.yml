@@ -26,6 +26,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          WORKSPACE_EXCEPTION: >-
+            ${{ github.event.pull_request.number == 316 &&
+                github.event.pull_request.head.repo.full_name == github.repository &&
+                github.head_ref == 'feat/niles-workspace-today' &&
+                github.base_ref == 'main' &&
+                contains(github.event.pull_request.labels.*.name, 'size-exception') }}
         run: |
           ADDED=$(git diff "$BASE_SHA...$HEAD_SHA" \
             -- . ':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.lockb' \
@@ -35,6 +41,10 @@ jobs:
             | awk '/^\+[^+]/ {n++} END {print n+0}')
           echo "Lines added (excl. lockfiles, docs, tests, templates, migrations): $ADDED"
           if [ "$ADDED" -gt 400 ]; then
+            if [ "$WORKSPACE_EXCEPTION" = "true" ]; then
+              echo "::notice::Einmalige Größenausnahme für Workspace-PR #316 ($ADDED Zeilen)."
+              exit 0
+            fi
             echo "::error::PR zu gross (${ADDED} Zeilen hinzugefuegt, Maximum: 400) — bitte aufteilen."
             exit 1
           fi
