@@ -375,7 +375,7 @@ Entry point. `main.py` defines the FastAPI app, middleware, and a thin `lifespan
 | `setup_stores(pool, encryptor, settings)` | Memory, History, UserStore, WhatsApp, Vikunja, CardDAV, CalDAV, Calendar |
 | `setup_scheduler(settings, stores)` | APScheduler + cron jobs (CardDAV 03:00, calendar 03:20, briefing, Notion) |
 | `setup_actions(settings, stores)` | Contacts, WhatsApp, Signal, Weather, Admin, Settings, Vikunja setup actions |
-| `setup_notion_rag(pool, settings, agent, scheduler)` | Notion sync/embed/retriever pipeline (when `feature_notion=true`) |
+| `setup_notion_rag(store, settings, agent, scheduler, resources)` | Notion sync, embedding and retrieval share the startup `NotionStore` when enabled |
 
 **`lifespan()` orchestrator sequence:**
 

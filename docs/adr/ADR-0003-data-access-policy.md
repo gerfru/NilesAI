@@ -14,7 +14,7 @@ leak (the same root cause as the W2 fail-closed isolation fix).
 ## Decision
 
 - All persistence lives in dedicated **Store classes** (`*_store.py`): `ContactStore`,
-  `EventStore`, plus the existing `WhatsAppSessionStore`, `VikunjaCredentialStore`,
+  `EventStore`, `NotionStore`, `WhatsAppSessionStore`, `VikunjaCredentialStore`,
   `SignalMessageStore`, `MemoryStore`, `UserStore`, `SettingsStore`.
 - The **action/service layer never imports `asyncpg`** and never runs SQL directly —
   it goes through a Store.
@@ -34,7 +34,8 @@ leak (the same root cause as the W2 fail-closed isolation fix).
 - `EventStore` owns calendar sources and event writes. Only the scheduler loads
   enabled sources across users. ICS and CalDAV expand recurrences before the
   store replaces each series in one transaction, including empty windows.
-- New offenders are caught automatically by the fitness test.
-- The test records remaining query counts and driver imports by module. Shrink
-  these exceptions when moving queries into Stores. `memory/history.py` is a
+- `NotionStore` handles page versions, embedding persistence and vector search.
+  Chunking, model calls and ranking stay outside the store. The fitness test
+  allows no legacy SQL in application services.
+- The test tracks remaining driver imports by module. `memory/history.py` is a
   persistence adapter; migrations, startup probes and CLI setup are infrastructure.

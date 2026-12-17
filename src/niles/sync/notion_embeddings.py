@@ -7,8 +7,7 @@ import logging
 import re
 from typing import NamedTuple
 
-import asyncpg
-
+from ..notion_store import NotionStore
 from .notion_summarizer import NotionSummarizer
 from .ollama_embedder import OllamaEmbedder
 
@@ -23,6 +22,7 @@ _MIN_CONTENT_FOR_SUMMARY = 100
 
 # Maximum ancestor depth for breadcrumb context
 _MAX_BREADCRUMB_DEPTH = 2
+_BATCH_SIZE = 200
 
 
 class ChunkInfo(NamedTuple):
@@ -43,13 +43,13 @@ class NotionEmbeddingPipeline:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        store: NotionStore,
         embedder: OllamaEmbedder,
         chunk_size: int = 600,
         chunk_overlap: int = 100,
         summarizer: NotionSummarizer | None = None,
     ):
-        self._pool = pool
+        self._store = store
         self._embedder = embedder
         self._chunk_size = chunk_size
         self._chunk_overlap = chunk_overlap
@@ -61,8 +61,7 @@ class NotionEmbeddingPipeline:
         Returns the number of pages marked. Call embed_pending() afterwards
         to actually regenerate the embeddings.
         """
-        result = await self._pool.execute("UPDATE notion_pages SET embedded_at = NULL WHERE embedded_at IS NOT NULL")
-        count = int(result.split()[-1])  # "UPDATE 378"
+        count = await self._store.reset_embedded_at()
         logger.info("Marked %d pages for re-embedding", count)
         return count
 
@@ -73,7 +72,7 @@ class NotionEmbeddingPipeline:
         Example: page "Installation" under "Migration Guide" under "ThemisEcho"
         → "ThemisEcho > Migration Guide > Installation"
         """
-        rows = await self._pool.fetch("SELECT id, title, parent_id FROM notion_pages WHERE title != ''")
+        rows = await self._store.page_hierarchy()
         titles: dict[str, str] = {}
         parents: dict[str, str | None] = {}
         for row in rows:
@@ -95,41 +94,6 @@ class NotionEmbeddingPipeline:
 
         return breadcrumbs
 
-    async def _upsert_embedding(
-        self,
-        page_id: str,
-        level: int,
-        index: int,
-        chunk_text: str,
-        embedding: list[float],
-        page_title: str,
-        heading_context: str,
-    ) -> None:
-        """Insert or update a single embedding row."""
-        await self._pool.execute(
-            """
-            INSERT INTO notion_embeddings
-                (page_id, chunk_level, chunk_index,
-                 chunk_text, embedding,
-                 page_title, heading_context)
-            VALUES ($1, $2, $3, $4, $5::vector, $6, $7)
-            ON CONFLICT (page_id, chunk_level, chunk_index)
-            DO UPDATE SET
-                chunk_text = EXCLUDED.chunk_text,
-                embedding = EXCLUDED.embedding,
-                page_title = EXCLUDED.page_title,
-                heading_context = EXCLUDED.heading_context,
-                created_at = NOW()
-            """,
-            page_id,
-            level,
-            index,
-            chunk_text,
-            str(embedding),
-            page_title,
-            heading_context,
-        )
-
     async def _embed_summary(
         self,
         page_id: str,
@@ -149,7 +113,7 @@ class NotionEmbeddingPipeline:
         summary_text = prefix + summary
         embedding = await self._embedder.embed(summary_text, prefix="search_document: ")
         if embedding is not None:
-            await self._upsert_embedding(page_id, LEVEL_SUMMARY, 0, summary_text, embedding, breadcrumb, "")
+            await self._store.upsert_embedding(page_id, LEVEL_SUMMARY, 0, summary_text, embedding, breadcrumb, "")
             stats["summaries_created"] += 1
         else:
             stats["summaries_failed"] += 1
@@ -168,7 +132,7 @@ class NotionEmbeddingPipeline:
                 errors += 1
                 stats["errors"] += 1
                 continue
-            await self._upsert_embedding(
+            await self._store.upsert_embedding(
                 page_id,
                 LEVEL_DETAIL,
                 idx,
@@ -193,16 +157,13 @@ class NotionEmbeddingPipeline:
         if not chunks:
             return
 
-        await self._pool.execute("DELETE FROM notion_embeddings WHERE page_id = $1", page_id)
+        await self._store.clear_page_embeddings(page_id)
 
         await self._embed_summary(page_id, content_text, title, breadcrumb, stats)
         detail_errors = await self._embed_detail_chunks(page_id, chunks, stats)
 
         if detail_errors == 0:
-            await self._pool.execute(
-                "UPDATE notion_pages SET embedded_at = NOW() WHERE id = $1",
-                page_id,
-            )
+            await self._store.mark_embedded(page_id)
             stats["pages_embedded"] += 1
 
     async def embed_pending(self) -> dict:
@@ -225,14 +186,7 @@ class NotionEmbeddingPipeline:
 
         breadcrumbs = await self._build_breadcrumbs()
 
-        rows = await self._pool.fetch("""
-            SELECT id, title, content_text
-            FROM notion_pages
-            WHERE content_text != ''
-              AND (embedded_at IS NULL OR embedded_at < synced_at)
-            ORDER BY synced_at DESC
-            LIMIT 200
-        """)
+        rows = await self._store.pending_pages(_BATCH_SIZE)
 
         for row in rows:
             page_id = row["id"]
@@ -249,13 +203,9 @@ class NotionEmbeddingPipeline:
                 logger.exception("Embedding failed for page %s", page_id)
                 stats["errors"] += 1
 
-        total_pending = await self._pool.fetchval("""
-            SELECT COUNT(*) FROM notion_pages
-            WHERE content_text != ''
-              AND (embedded_at IS NULL OR embedded_at < synced_at)
-        """)
+        total_pending = await self._store.pending_count()
         if total_pending:
-            logger.info("%d more pages pending embedding (batch limit 200)", total_pending)
+            logger.info("%d more pages pending embedding (batch limit %d)", total_pending, _BATCH_SIZE)
         logger.info(
             "Embedding complete: %d pages, %d chunks, %d summaries (%d failed), %d errors",
             stats["pages_embedded"],

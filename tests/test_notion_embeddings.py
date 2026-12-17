@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 
+from niles.notion_store import NotionStore
 from niles.sync.notion_embeddings import (
     LEVEL_DETAIL,
     LEVEL_SUMMARY,
@@ -28,7 +29,7 @@ def _pipeline(pool=None, chunk_size=600, chunk_overlap=100, summarizer=None):
     embedder = AsyncMock(spec=OllamaEmbedder)
     return (
         NotionEmbeddingPipeline(
-            pool=p,
+            store=NotionStore(p),
             embedder=embedder,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,

@@ -15,8 +15,7 @@ import logging
 import re as _re
 from collections import defaultdict
 
-import asyncpg
-
+from ..notion_store import NotionStore
 from ..sync.ollama_embedder import OllamaEmbedder
 
 logger = logging.getLogger(__name__)
@@ -251,11 +250,11 @@ class NotionRetriever:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        store: NotionStore,
         embedder: OllamaEmbedder,
         similarity_threshold: float = 0.3,
     ):
-        self._pool = pool
+        self._store = store
         self._embedder = embedder
         self._threshold = similarity_threshold
 
@@ -272,28 +271,7 @@ class NotionRetriever:
 
         # 2. Fetch more candidates than needed for auto-merge scoring
         internal_limit = max_results * 3
-        rows = await self._pool.fetch(
-            """
-            SELECT
-                e.chunk_text,
-                e.chunk_index,
-                e.chunk_level,
-                e.page_id,
-                e.page_title AS meta_title,
-                e.heading_context,
-                p.title AS page_title,
-                p.url AS page_url,
-                1 - (e.embedding <=> $1::vector) AS similarity
-            FROM notion_embeddings e
-            JOIN notion_pages p ON e.page_id = p.id
-            WHERE 1 - (e.embedding <=> $1::vector) > $2
-            ORDER BY e.embedding <=> $1::vector
-            LIMIT $3
-            """,
-            str(embedding),
-            self._threshold,
-            internal_limit,
-        )
+        rows = await self._store.search_candidates(embedding, self._threshold, internal_limit)
 
         if not rows:
             logger.info(

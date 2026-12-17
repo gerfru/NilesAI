@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 from niles.actions.notion import NotionRetriever, _extract_keywords
+from niles.notion_store import NotionStore
 from niles.sync.ollama_embedder import OllamaEmbedder
 
 
@@ -14,7 +15,7 @@ def _retriever(pool=None, threshold=0.3):
     embedder = AsyncMock(spec=OllamaEmbedder)
     return (
         NotionRetriever(
-            pool=p,
+            store=NotionStore(p),
             embedder=embedder,
             similarity_threshold=threshold,
         ),
