@@ -7,6 +7,7 @@ import re
 import asyncpg
 import httpx
 
+from niles.contact_store import ContactStore
 from niles.http_retry import retry_http
 from niles.network import is_private_host
 
@@ -34,7 +35,7 @@ class CardDAVSync:
         source_id: int | None = None,
         client: httpx.AsyncClient,
     ):
-        self.pool = pool
+        self._contacts = ContactStore(pool)
         self.carddav_url = carddav_url
         self.auth = auth
         self.user_id = user_id
@@ -88,7 +89,7 @@ class CardDAVSync:
                 if not contact:
                     continue
 
-                await self._upsert_contact(contact)
+                await self._contacts.upsert_with_phones(contact, user_id=self.user_id, source_id=self.source_id)
                 count += 1
             except Exception:
                 logger.exception("Failed to sync vCard: %s", url)
@@ -210,63 +211,3 @@ class CardDAVSync:
             contact["full_name"] = f"{contact['first_name']} {contact['last_name']}".strip()
 
         return contact
-
-    async def _upsert_contact(self, contact: dict) -> None:
-        """Insert or update a contact by cardav_uid (scoped to user), then sync phones."""
-        phones = contact["phones"]
-
-        # Keep legacy columns populated for backward compat (first of each type)
-        phone_mobile = next((n for t, n in phones if t == "mobile"), "")
-        phone_home = next((n for t, n in phones if t == "home"), "")
-        phone_work = next((n for t, n in phones if t == "work"), "")
-
-        contact_id = await self.pool.fetchval(
-            """
-            INSERT INTO contacts (
-                full_name, first_name, last_name,
-                phone_primary, phone_mobile, phone_work,
-                email, cardav_uid, cardav_url,
-                user_id, source_id, updated_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
-            ON CONFLICT (cardav_uid, COALESCE(user_id, -1)) DO UPDATE SET
-                full_name = EXCLUDED.full_name,
-                first_name = EXCLUDED.first_name,
-                last_name = EXCLUDED.last_name,
-                phone_primary = EXCLUDED.phone_primary,
-                phone_mobile = EXCLUDED.phone_mobile,
-                phone_work = EXCLUDED.phone_work,
-                email = EXCLUDED.email,
-                cardav_url = EXCLUDED.cardav_url,
-                source_id = EXCLUDED.source_id,
-                updated_at = NOW()
-            RETURNING id
-            """,
-            contact["full_name"],
-            contact["first_name"],
-            contact["last_name"],
-            phone_home,
-            phone_mobile,
-            phone_work,
-            contact["email"],
-            contact["cardav_uid"],
-            contact["cardav_url"],
-            self.user_id,
-            self.source_id,
-        )
-
-        # Sync phones: delete old, insert current
-        await self.pool.execute(
-            "DELETE FROM contact_phones WHERE contact_id = $1",
-            contact_id,
-        )
-        for phone_type, number in phones:
-            await self.pool.execute(
-                """
-                INSERT INTO contact_phones (contact_id, type, number)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (contact_id, number) DO NOTHING
-                """,
-                contact_id,
-                phone_type,
-                number,
-            )
