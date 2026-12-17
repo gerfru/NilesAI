@@ -53,6 +53,7 @@ from .startup import (
 
 if TYPE_CHECKING:
     import asyncpg
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -127,8 +128,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         jobs = BackgroundJobs()
         shutdown_event = asyncio.Event()
         try:
-            await _start(app, settings, resources, jobs, shutdown_event)
-            scheduler = app.state.ctx.scheduler
+            scheduler = await _start(app, settings, resources, jobs, shutdown_event)
             scheduler.start()
             try:
                 yield
@@ -141,7 +141,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Niles Core shut down.")
 
 
-async def _stop_scheduler(scheduler: Any) -> None:
+async def _stop_scheduler(scheduler: "AsyncIOScheduler") -> None:
     scheduler.shutdown(wait=False)
     # AsyncIOScheduler queues shutdown on the event loop.
     await asyncio.sleep(0)
@@ -149,7 +149,7 @@ async def _stop_scheduler(scheduler: Any) -> None:
 
 async def _start(
     app: FastAPI, settings: Settings, resources: AsyncExitStack, jobs: BackgroundJobs, shutdown_event: asyncio.Event
-) -> None:
+) -> "AsyncIOScheduler":
     pool = await setup_database(settings)
     resources.push_async_callback(pool.close)
     encryptor = setup_encryptor(settings)
@@ -177,16 +177,11 @@ async def _start(
         shutdown_event=shutdown_event,
         settings=settings,
         pool=pool,
-        memory=stores["memory"],
         history=stores["history"],
         chat_store=stores["chat_store"],
         project_store=stores["project_store"],
         user_store=stores["user_store"],
         wa_store=stores["wa_store"],
-        vikunja_store=stores["vikunja_store"],
-        contact_store=stores["contact_store"],
-        event_store=stores["event_store"],
-        settings_store=stores["settings_store"],
         notion_setup=NotionSetupAction(
             settings,
             stores["settings_store"],
@@ -200,7 +195,6 @@ async def _start(
         caldav_sync=stores["caldav_sync"],
         calendar_manager=stores["calendar_manager"],
         http_clients=stores["http_clients"],
-        mcp_manager=actions["mcp_manager"],
         admin_action=stores["admin_action"],
         settings_action=stores["settings_action"],
         weather_action=stores["weather_action"],
@@ -211,19 +205,15 @@ async def _start(
         vikunja_provisioner=stores["vikunja_provisioner"],
         signal_action=actions["signal_action"],
         signal_setup_action=actions["signal_setup_action"],
-        calendar_action=sched["calendar_action"],
         briefing=briefing,
         agent=actions["agent"],
-        scheduler=sched["scheduler"],
-        jobs=jobs,
-        encryptor=encryptor,
-        overrides=stores["overrides"],
     )
     app.state.ctx = ctx
     signal_setup = ctx.signal_setup_action
     if signal_setup and settings.signal_phone_number and not signal_setup.disabled:
         signal_setup.listener = jobs.start(signal_listener(ctx, shutdown_event))
         logger.info("Signal WebSocket listener started")
+    return sched["scheduler"]
 
 
 def _get_client_ip(request: Request, trusted_proxy: str) -> str:

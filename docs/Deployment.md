@@ -331,8 +331,9 @@ The `docker-compose.yml` includes signal-cli-rest-api which bundles signal-cli (
 
 1. In Settings, click **Signal verbinden** (Connect Signal)
 2. Scan the QR code with your Signal app (Settings > Linked Devices > Link New Device)
-3. Status changes to "Connected" with your phone number
-4. Phone number is auto-discovered -- no manual configuration needed
+3. Wait until Niles discovers and saves your number. Status polling does not start a listener.
+4. Restart Niles manually to activate the listener. Disconnecting stops it immediately
+   and keeps it disabled across restarts, even with a phone number in the environment.
 
 ### Self-Chat ("Hey Niles")
 
@@ -346,8 +347,8 @@ Messages from **other Signal users** are stored in the local database. Niles doe
 | ------- | -------- |
 | Signal card not visible | Signal activates automatically when `signal_api_url` is configured |
 | QR code not loading | Check if signal_api container is running: `docker ps` |
-| QR code disappears quickly | Normal during linking -- keep the Settings page open until status changes to "Connected" |
-| Connection lost | Re-link via Settings > Signal > Connect |
+| QR code disappears quickly | Keep Settings open until the number is saved, then restart Niles |
+| Connection lost | Re-link via Settings > Signal > Connect, then restart Niles |
 | Messages not arriving | Check WebSocket listener in logs: `docker logs niles_core` |
 
 ---
@@ -623,7 +624,11 @@ Niles can use a Notion workspace as a knowledge base via RAG (Retrieval-Augmente
 
 4. **Option A: Via Settings UI** (recommended)
 
-   Open Settings > Notion, paste the token, click "Verbinden". Niles tests the connection and starts syncing automatically.
+   Open Settings > Notion, paste the token, click "Verbinden". Niles tests and
+   saves the connection. Restart Niles manually to start syncing. To switch
+   workspaces, disconnect first. Disconnect stops sync and removes local Notion
+   data; if cleanup fails, retry disconnect before reconnecting. A normal
+   shutdown preserves the local data.
 
 5. **Option B: Via `.env`**
 

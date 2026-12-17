@@ -15,7 +15,8 @@ leak (the same root cause as the W2 fail-closed isolation fix).
 
 - All persistence lives in dedicated **Store classes** (`*_store.py`): `ContactStore`,
   `EventStore`, `NotionStore`, `WhatsAppSessionStore`, `VikunjaCredentialStore`,
-  `SignalMessageStore`, `MemoryStore`, `UserStore`, `SettingsStore`.
+  `SignalMessageStore`, `MemoryStore`, `UserStore`, `SettingsStore`, `ChatStore`,
+  `ProjectStore` and `ConversationHistory`.
 - The **action/service layer never imports `asyncpg`** and never runs SQL directly —
   it goes through a Store.
 - **Per-user scoping is enforced inside the Stores** and fails closed: a query without
@@ -39,5 +40,5 @@ leak (the same root cause as the W2 fail-closed isolation fix).
   allows no legacy SQL in application services.
 - No web driver exceptions remain. WhatsApp and Vikunja stores translate a missing
   user on save into `UserUnavailable`; routes handle session expiry and redirect.
-  `memory/history.py` is a
-  persistence adapter; migrations, startup probes and CLI setup are infrastructure.
+  `memory/history.py` is a persistence adapter; migrations, startup probes and
+  CLI setup are infrastructure.

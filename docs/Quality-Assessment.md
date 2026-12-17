@@ -295,9 +295,10 @@ def register_tool(name: str):
 `_admin`, `_auth`, `_briefing`, `_calendar`, `_chat`, `_contacts`, `_legal`,
 `_notion`, `_settings`, `_signal`, `_vikunja`, `_weather`, `_whatsapp`.
 
-**Type safety:** `AppState` Protocol (`types.py:36-62`) provides typed access
-to `app.state` attributes, replacing untyped `request.app.state.X` patterns
-in web routes.
+**Current architecture:** [ADR-0002](adr/ADR-0002-dependency-provision.md)
+supersedes the service-locator findings below. Startup publishes one typed
+context and all HTTP handlers declare their dependencies through FastAPI.
+The module counts and scoring rationale describe the original assessment.
 
 **Why 9.0 and not higher:**
 
@@ -675,7 +676,7 @@ exposed via `/health` endpoint.
 | `google_oauth` | Google OAuth flows     | 30s     |
 | `general`      | General-purpose        | 10s     |
 
-Created once in `main.py` lifespan, stored at `app.state.http_clients`,
+Created once in `main.py` lifespan, stored at `app.state.ctx.http_clients`,
 closed via `close_all()` on shutdown. TCP connection reuse across requests.
 
 **Remaining per-request clients — 3 occurrences:**
