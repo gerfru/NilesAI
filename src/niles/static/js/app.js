@@ -123,18 +123,13 @@ function createAssistantBubble() {
     return div;
 }
 
-function _getToggleParam(form, name) {
-    var el = form.elements.namedItem(name);
-    return el ? "&" + name + "=" + el.value : "";
-}
-
 /* --- Chat streaming (SSE) --- */
 
 let chatStreaming = false;
 let chatAbortController = null;
 
 async function handleChatSubmit(form) {
-    if (chatStreaming) return;
+    if (chatStreaming || form.querySelector("[type=submit]").disabled || document.querySelector(".workspace[aria-busy=true]")) return;
 
     const input = form.querySelector("[name='message']");
     const message = input.value.trim();
@@ -144,19 +139,18 @@ async function handleChatSubmit(form) {
     const indicator = document.getElementById("thinking-indicator");
     const submitBtn = form.querySelector("button[type='submit']");
 
-    /* Remove empty state */
-    const empty = messagesEl.querySelector(".chat-empty");
-    if (empty) empty.remove();
-
-    /* Show user bubble immediately */
-    messagesEl.appendChild(createUserBubble(message));
-    input.value = "";
-    /* Reset auto-grow mirror */
-    const mirror = input.parentNode && input.parentNode.querySelector("[data-autogrow-mirror]");
-    if (mirror) mirror.textContent = "";
-    scrollChat();
-
-    /* Show thinking indicator + disable button */
+    const error = document.getElementById("send-error");
+    error.replaceChildren();
+    document.dispatchEvent(new Event("workspace:send"));
+    const body = new URLSearchParams(new FormData(form));
+    body.set("message", message);
+    const project = document.getElementById("editor-context").dataset.project;
+    const starting = !body.get("chat");
+    if (starting) body.set("project", project);
+    else body.set("expected", project || "none");
+    let accepted = false;
+    let completed = false;
+    input.readOnly = true;
     chatStreaming = true;
     chatAbortController = new AbortController();
     if (indicator) indicator.classList.remove("hidden");
@@ -169,17 +163,41 @@ async function handleChatSubmit(form) {
             headers: {
                 "Content-Type": "application/x-www-form-urlencoded",
                 "X-CSRF-Token": getCookie("niles_csrf"),
+                "X-Workspace": "1",
             },
-            body: "message=" + encodeURIComponent(message)
-                + _getToggleParam(form, "web_search") + _getToggleParam(form, "notion_search")
-                + _getToggleParam(form, "chat"),
+            body,
             signal: chatAbortController.signal,
         });
 
-        if (!response.ok) {
-            throw new Error("HTTP " + response.status);
+        if (response.status === 404 || response.status === 409) {
+            error.textContent = "Das Ziel hat sich geändert. Die Nachricht wurde nicht gesendet. ";
+            const choose = document.createElement("button");
+            choose.type = "button";
+            choose.className = "underline";
+            choose.dataset.recover = "";
+            choose.textContent = "Ziel neu wählen";
+            error.append(choose);
+            choose.focus();
+            return;
+        }
+        if (!response.ok || !response.headers.get("Content-Type")?.includes("text/event-stream")) {
+            error.textContent = "Senden nicht bestätigt. Bitte prüfe die Anmeldung und den Verlauf.";
+            return;
         }
 
+        accepted = true;
+        if (starting) {
+            const id = response.headers.get("X-Chat-ID");
+            if (!id) throw new Error("Missing chat ID");
+            form.elements.chat.value = id;
+            messagesEl.hidden = false;
+            document.querySelectorAll("[data-before-stream]").forEach(el => el.hidden = true);
+        }
+        messagesEl.querySelector(".chat-empty")?.remove();
+        messagesEl.appendChild(createUserBubble(message));
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        scrollChat();
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -232,23 +250,40 @@ async function handleChatSubmit(form) {
                             content = null;
                         }
                     }
+                    if (item.type === "error" || item.saved === false) throw new Error("Response not saved");
                     if (item.type === "done") {
+                        completed = true;
                         if (indicator) indicator.classList.add("hidden");
                         if (content) renderMarkdown(content);
                     }
-                } catch (e) { /* ignore parse errors */ }
+                } catch (e) {
+                    if (!(e instanceof SyntaxError)) throw e;
+                    throw new Error("Invalid stream event", { cause: e });
+                }
             }
         }
+        if (!completed) throw new Error("Incomplete stream");
+        if (starting) location.assign("/ui/chat?chat=" + encodeURIComponent(form.elements.chat.value));
+        else document.dispatchEvent(new Event("workspace:sent"));
     } catch (err) {
-        if (err.name === "AbortError") return; /* User cancelled */
-        if (indicator) indicator.classList.add("hidden");
-        const errBubble = createAssistantBubble();
-        messagesEl.appendChild(errBubble);
-        errBubble.querySelector(".markdown").textContent = "Entschuldigung, ein Fehler ist aufgetreten.";
+        error.textContent = "Verbindung unterbrochen. Bitte prüfe vor dem erneuten Senden den Verlauf. ";
+        if (!input.value) {
+            input.value = message;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (accepted && starting && form.elements.chat.value) {
+            const link = document.createElement("a");
+            link.href = "/ui/chat?chat=" + encodeURIComponent(form.elements.chat.value);
+            link.textContent = "Chat öffnen";
+            link.className = "underline";
+            error.append(link);
+        }
     } finally {
+        if (indicator) indicator.classList.add("hidden");
+        input.readOnly = false;
         chatStreaming = false;
         chatAbortController = null;
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) submitBtn.disabled = accepted && starting;
         scrollChat();
     }
 }
@@ -261,13 +296,11 @@ document.addEventListener("DOMContentLoaded", function() {
     renderAllMarkdown();
 
     /* Chat form: custom submit handler (not htmx) */
-    const chatForm = document.getElementById("chat-form");
-    if (chatForm) {
-        chatForm.addEventListener("submit", function(e) {
-            e.preventDefault();
-            handleChatSubmit(chatForm);
-        });
-    }
+    document.body.addEventListener("submit", function(e) {
+        if (e.target.id !== "chat-form") return;
+        e.preventDefault();
+        handleChatSubmit(e.target);
+    });
 });
 
 /* Toggle buttons: event-delegated (robust to DOM timing), CSS-driven active
@@ -346,6 +379,7 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
         /* Hide the off-screen mobile drawer from focus + the a11y tree */
         if (!isDesktop() && !open) sb.setAttribute("inert", "");
         else sb.removeAttribute("inert");
+        document.getElementById("main-content").inert = !isDesktop() && open;
     }
 
     function openSidebar() {
@@ -389,7 +423,7 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
     });
 
     document.addEventListener("keydown", function(evt) {
-        if (evt.key === "Escape" && sidebar() && !isDesktop() && isOpen()) {
+        if (evt.key === "Escape" && !document.querySelector("dialog[open]") && sidebar() && !isDesktop() && isOpen()) {
             closeSidebar(true);
         }
     });
@@ -415,83 +449,13 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
     else document.addEventListener("DOMContentLoaded", init);
 })();
 
-/* --- Chat list: inline rename, inline archive-confirm, keyboard nav (CSP-safe) --- */
 (function() {
-    function itemOf(el) { return el.closest("[data-chat-item]"); }
-    function part(li, sel) { return li.querySelector(sel); }
-
-    /* mode: "row" | "rename" | "confirm" */
-    function showMode(li, mode) {
-        const row = part(li, "[data-chat-row]");
-        const ren = part(li, "[data-chat-rename]");
-        const con = part(li, "[data-chat-confirm]");
-        if (row) row.classList.toggle("hidden", mode !== "row");
-        if (ren) ren.classList.toggle("hidden", mode !== "rename");
-        if (con) con.classList.toggle("hidden", mode !== "confirm");
-    }
-    function resetAll() {
-        document.querySelectorAll("[data-chat-item]").forEach(function(li) { showMode(li, "row"); });
-    }
-
-    document.body.addEventListener("click", function(evt) {
-        const rename = evt.target.closest("[data-rename-chat]");
-        if (rename) {
-            evt.preventDefault();
-            resetAll();
-            const li = itemOf(rename);
-            showMode(li, "rename");
-            const input = part(li, "[data-rename-input]");
-            if (input) { input.focus(); input.select(); }
-            return;
-        }
-        const cancelRename = evt.target.closest("[data-rename-cancel]");
-        if (cancelRename) {
-            evt.preventDefault();
-            const li = itemOf(cancelRename);
-            showMode(li, "row");
-            const btn = part(li, "[data-rename-chat]");
-            if (btn) btn.focus();
-            return;
-        }
-        const archive = evt.target.closest("[data-archive-chat]");
-        if (archive) {
-            evt.preventDefault();
-            resetAll();
-            const li = itemOf(archive);
-            showMode(li, "confirm");
-            const cancel = part(li, "[data-archive-cancel]");
-            if (cancel) cancel.focus();
-            return;
-        }
-        const cancelArchive = evt.target.closest("[data-archive-cancel]");
-        if (cancelArchive) {
-            evt.preventDefault();
-            const li = itemOf(cancelArchive);
-            showMode(li, "row");
-            const btn = part(li, "[data-archive-chat]");
-            if (btn) btn.focus();
-        }
-    });
-
-    /* Escape while editing/confirming -> back to display row */
-    document.body.addEventListener("keydown", function(evt) {
-        if (evt.key !== "Escape") return;
-        const li = evt.target.closest("[data-chat-item]");
-        if (!li) return;
-        const row = part(li, "[data-chat-row]");
-        if (!row || !row.classList.contains("hidden")) return; /* already display */
-        evt.preventDefault();
-        showMode(li, "row");
-        const back = part(li, "[data-rename-chat]") || part(li, "[data-archive-chat]");
-        if (back) back.focus();
-    });
-
     /* Arrow / Home / End navigation across the chat links */
     document.body.addEventListener("keydown", function(evt) {
         const link = evt.target.closest("[data-chat-link]");
         if (!link) return;
         if (["ArrowDown", "ArrowUp", "Home", "End"].indexOf(evt.key) === -1) return;
-        const links = Array.prototype.slice.call(document.querySelectorAll("[data-chat-link]"));
+        const links = [...link.closest("nav, section").querySelectorAll("[data-chat-link]")].filter(el => el.getClientRects().length);
         if (!links.length) return;
         evt.preventDefault();
         const i = links.indexOf(link);
@@ -503,10 +467,7 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
         if (next) next.focus();
     });
 
-    /* A fresh sidebar list (e.g. after rename) always renders in display mode */
-    document.body.addEventListener("htmx:afterSwap", function(evt) {
-        if (evt.target && evt.target.id === "chat-list") resetAll();
-    });
+
 })();
 
 /* Thinking indicator + loading aria-busy on submit buttons (non-chat htmx) */
@@ -655,7 +616,7 @@ document.body.addEventListener("input", function(evt) {
 /* Textarea: Enter sends, Shift+Enter inserts newline */
 document.body.addEventListener("keydown", function(evt) {
     if (!evt.target.hasAttribute("data-autogrow")) return;
-    if (evt.key === "Enter" && !evt.shiftKey) {
+    if (evt.key === "Enter" && !evt.shiftKey && !evt.isComposing) {
         evt.preventDefault();
         const form = evt.target.closest("form");
         if (form) form.requestSubmit();

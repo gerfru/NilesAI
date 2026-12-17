@@ -1,55 +1,23 @@
-{% extends "base.html" %}
-{% block title %}Projekte - Niles AI{% endblock %}
-{% block content %}
-<div class="flex flex-col gap-6">
-
-    <div class="flex items-center justify-between">
-        <h1 class="text-2xl font-bold text-zinc-900 dark:text-white">Projekte</h1>
-    </div>
-
-    {# --- Create project --- #}
-    <form hx-post="/ui/api/projects"
-          class="flex flex-col sm:flex-row sm:items-start gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 p-4">
-        <div class="flex-1 flex flex-col gap-2">
-            <label for="project-name" class="sr-only">Projektname</label>
-            <input id="project-name" name="name" type="text" required maxlength="120"
-                   placeholder="Neues Projekt (z. B. „Steuer 2026“)" autocomplete="off"
-                   class="w-full rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-blue-500">
-            <label for="project-instructions" class="sr-only">Instruktionen (optional)</label>
-            <textarea id="project-instructions" name="instructions" rows="2" maxlength="4000"
-                      placeholder="Optionale Instruktionen für dieses Projekt (Tonfall, Kontext, Vorgaben) …"
-                      class="w-full resize-y rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-blue-500"></textarea>
-        </div>
-        <button type="submit"
-                class="shrink-0 rounded-lg px-4 py-2 text-sm font-medium text-white bg-blue-500 hover:bg-blue-600 border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors duration-150">
-            Projekt anlegen
-        </button>
-    </form>
-
-    {# --- Project list --- #}
-    {% if projects %}
-    <ul class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {% for p in projects %}
-        <li>
-            <a href="/ui/projects/{{ p.id }}"
-               class="flex flex-col gap-1 h-full rounded-xl border border-zinc-200 dark:border-zinc-700 p-4 no-underline hover:border-blue-400 dark:hover:border-blue-500 hover:bg-zinc-50 dark:hover:bg-zinc-800/60 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-                <span class="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{{ p.name }}</span>
-                {% if p.instructions %}
-                <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate">{{ p.instructions }}</span>
-                {% endif %}
-                <span class="mt-auto pt-2 text-xs text-zinc-400 dark:text-zinc-500">
-                    {{ p.chat_count }} Chat{% if p.chat_count != 1 %}s{% endif %}
-                </span>
-            </a>
-        </li>
-        {% endfor %}
-    </ul>
-    {% else %}
-    <div class="rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 p-8 text-center">
-        <p class="text-sm text-zinc-500 dark:text-zinc-400">Noch keine Projekte.</p>
-        <p class="mt-1 text-xs text-zinc-400 dark:text-zinc-500">Lege oben dein erstes Projekt an, um Chats zu gruppieren und eigene Instruktionen zu hinterlegen.</p>
-    </div>
-    {% endif %}
-
+{% extends "workspace.html" %}
+{% block title %}Projekte – Niles AI{% endblock %}
+{% block workspace %}
+<div class="flex gap-2 flex-wrap items-center my-4">
+    <input class="ws-field flex-1" type="search" data-filter="project-grid" aria-label="Projekte filtern" placeholder="Projekte filtern">
+    <button class="ws-primary" data-create>＋ Neues Projekt</button>
 </div>
+<ul id="project-grid" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-refresh>
+    {% for p in projects %}
+    <li class="min-w-0 border rounded-xl p-3 border-zinc-300 dark:border-zinc-700">
+        <div class="ws-row">
+            {% if p.is_pinned %}<span title="Angeheftet" role="img" aria-label="Angeheftet">★</span>{% endif %}
+            <a class="truncate flex-1 font-semibold" href="/ui/projects/{{ p.id }}">{{ p.name }}</a>
+            <button data-project-menu="{{ p.id }}" aria-label="Aktionen für Projekt {{ p.name }}">···</button>
+        </div>
+        <p class="px-2 text-sm">{{ p.chat_count }} Chat{{ '' if p.chat_count == 1 else 's' }}
+            {% if p.updated_at %} · <time datetime="{{ p.updated_at.isoformat() }}">{{ p.updated_at.strftime('%d.%m.%Y') }}</time>{% endif %}
+        </p>
+    </li>
+    {% else %}<li>Lege dein erstes Projekt an, um Chats zu gruppieren.</li>{% endfor %}
+</ul>
+<p hidden role="status">Keine passenden Projekte. Ändere den Suchbegriff.</p>
 {% endblock %}

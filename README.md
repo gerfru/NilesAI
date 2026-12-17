@@ -73,6 +73,10 @@ knowledge base. LLM inference runs locally. Optional integrations send data to e
 ### Web UI
 
 - Chat with SSE streaming, markdown rendering (marked.js + DOMPurify)
+- **Workspace:** “Neuer Chat” starts outside a project. Open a project and send the first message to start a project chat. Project instructions affect future replies, not access to other chat histories.
+- Use `···` to rename, move, remove or archive a chat. On desktop, drag chats onto projects or “Chats ohne Projekt”. Undo the last move before another action or navigation. Archiving a project keeps its chats without the project instructions.
+- Search project and chat titles with Ctrl/⌘+K (Esc closes the dialog). Pin projects from their menu to keep them first across devices. Signal history remains read-only.
+- Upgrading an existing database requires Alembic revision `015` (`alembic upgrade head`) before starting this version. Existing projects start unpinned.
 - Settings dashboard, calendar/contact/WhatsApp/Signal management
 - Dark mode, WCAG accessibility (labels, ARIA, skip-link, focus-visible)
 

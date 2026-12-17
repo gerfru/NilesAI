@@ -413,6 +413,28 @@ async def workspace():
 
 
 class TestWorkspace:
+    async def test_project_entry_and_chat_keep_same_navigation_and_context(self, workspace):
+        client, state = workspace
+        state.project_store.list_for_user.return_value = [
+            {"id": _A, "name": "Steuer", "instructions": "Kurz", "chat_count": 1, "is_pinned": True}
+        ]
+        state.chat_store.list_for_user.return_value = [
+            {"chat_id": "assigned", "title": "Belege", "project_id": _A},
+            {"chat_id": "free", "title": "Garten", "project_id": None},
+        ]
+        state.history.get_recent.return_value = []
+        for path in (f"projects/{_A}", "chat?chat=assigned", "projects", "chat?chat=free"):
+            page = await client.get(f"http://test/ui/{path}")
+            assert page.status_code == 200
+            sidebar = page.text.split('id="chat-list"', 1)[1].split("</nav>", 1)[0]
+            grouped, free = sidebar.split("Chats ohne Projekt")
+            assert "Belege" in grouped and "Garten" not in grouped
+            assert "Garten" in free and "Belege" not in free
+            contextual = path in (f"projects/{_A}", "chat?chat=assigned")
+            assert ("Projektanweisungen aktiv" in page.text) == contextual
+            assert page.text.count('id="chat-form"') == int(path != "projects")
+        state.chat_store.create.assert_not_awaited()
+
     async def test_missing_links_never_resolve_to_a_different_chat(self, workspace):
         client, state = workspace
         state.chat_store.list_for_user.return_value = [{"chat_id": "other", "project_id": None}]
