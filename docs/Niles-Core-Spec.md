@@ -272,6 +272,8 @@ Niles/
 │   ├── script.py.mako               # Migration template
 │   └── versions/                    # Migration files (001_baseline, ..., 012_memory_user_id)
 ├── config/
+│   ├── security/                     # Security scanner configuration
+│   ├── tailwind.config.js            # Tailwind CSS configuration
 │   ├── soul.md                       # Agent personality
 │   └── mcp_servers.yaml              # MCP server configuration
 ├── docker/
@@ -289,7 +291,6 @@ Niles/
 │   ├── cleanup.sh                    # Full reset (delete volumes)
 │   └── check-pii.sh                  # PII leak detection
 ├── docs/
-├── tailwind.config.js          # Tailwind CSS configuration
 ├── pyproject.toml
 ├── .env
 └── .env.example

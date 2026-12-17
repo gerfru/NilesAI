@@ -1,5 +1,6 @@
 .git
 .github
+config/security/
 .env
 .env.*
 .venv
@@ -9,7 +10,6 @@ tests/
 docs/
 node_modules/
 .pre-commit-config.yaml
-renovate.json
 *.md
 !README.md
 .ruff_cache

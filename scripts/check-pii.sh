@@ -2,7 +2,7 @@
 # check-pii.sh — Pre-commit hook to catch personal IPs, hostnames, and emails
 # in staged files. Prevents accidental commits of PII.
 #
-# Allowlist: .pii-allowlist (one regex per line, comments with #)
+# Allowlist: config/security/.pii-allowlist (one regex per line, comments with #)
 
 set -euo pipefail
 
@@ -10,7 +10,7 @@ RED='\033[0;31m'
 YELLOW='\033[0;33m'
 NC='\033[0m'
 
-ALLOWLIST_FILE=".pii-allowlist"
+ALLOWLIST_FILE="config/security/.pii-allowlist"
 
 # --- Patterns to detect ---
 # Each entry: "regex|description"
@@ -48,7 +48,7 @@ is_allowed() {
 }
 
 # --- Scan staged diff ---
-DIFF=$(git diff --cached --unified=0 --no-color -- . ':!.pii-allowlist' 2>/dev/null || true)
+DIFF=$(git diff --cached --unified=0 --no-color -- . ":!$ALLOWLIST_FILE" 2>/dev/null || true)
 
 if [[ -z "$DIFF" ]]; then
   exit 0

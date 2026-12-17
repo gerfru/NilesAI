@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     fi
 
 # Copy source code, install project, and build Tailwind CSS
-COPY tailwind.config.js .
+COPY config/tailwind.config.js .
 COPY src/ ./src/
 RUN --mount=type=cache,target=/root/.cache/uv \
     if [ "$INSTALL_TRACING" = "true" ]; then \

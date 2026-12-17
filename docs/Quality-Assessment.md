@@ -357,7 +357,7 @@ versions: `001_baseline` through `006_notion_metadata_columns`. Detects 3
 states (fresh DB, existing without alembic_version, managed). App crashes on
 schema mismatch at startup.
 
-**Renovate** (`renovate.json`):
+**Renovate** ([`.github/renovate.json`](../.github/renovate.json)):
 
 Configured with `config:recommended` + `docker:pinDigests` +
 `helpers:pinGitHubActionDigests`. devDeps patch auto-merge, major updates

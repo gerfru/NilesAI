@@ -132,7 +132,7 @@ httpOnly session cookies (`SameSite=Lax`), Fernet-encrypted per-user credentials
 queries (asyncpg), a strict nonce-based CSP (`'strict-dynamic'`), and SAST/SCA/container scanning
 in CI (bandit, semgrep, pip-audit, Trivy, gitleaks, detect-secrets).
 
-> Vulnerability reports and threat model: **[SECURITY.md](SECURITY.md)**
+> Vulnerability reports and threat model: **[SECURITY.md](.github/SECURITY.md)**
 
 ---
 

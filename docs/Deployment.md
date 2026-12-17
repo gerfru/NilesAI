@@ -778,7 +778,7 @@ All code changes to `src/` require rebuilding the Docker image (`./scripts/build
 
 ### Version Pinning & Rollback
 
-`./scripts/start.sh` reads the released version from `.release-please-manifest.json` and tags the
+`./scripts/start.sh` reads the released version from `.github/.release-please-manifest.json` and tags the
 built image as `niles-core:<version>` (e.g. `niles-core:0.2.1`). Because each release builds a
 distinctly tagged image, **previous version images remain locally available** as immutable rollback
 targets — no `:latest` overwrite.
