@@ -98,8 +98,8 @@ def _req(*, cookies=None, headers=None, db_user=None, **state_kw):
     r.app.state.weather_action = AsyncMock()
     r.app.state.signal_setup_action = AsyncMock()
     r.app.state.signal_action = AsyncMock()
-    r.app.state.signal_disabled = False
-    r.app.state.ctx.signal_task = None
+    r.app.state.signal_setup_action.disabled = False
+    r.app.state.signal_setup_action.listener = None
     r.client.host = "127.0.0.1"
     r.url.scheme = "http"
     for k, v in state_kw.items():
@@ -310,7 +310,7 @@ class TestSignalRoutes:
     async def test_status_not_configured(self):
         r = _admin()
         r.app.state.signal_setup_action = None
-        resp = await signal_status(r)
+        resp = await signal_status(r, r.app.state.settings, None)
         assert "nicht konfiguriert" in resp.body.decode().lower()
 
     async def test_status_happy_path(self):
@@ -318,49 +318,47 @@ class TestSignalRoutes:
         r.app.state.signal_setup_action.get_status = AsyncMock(
             return_value={"signal_status": "pending", "signal_phone": "+4366"}
         )
-        resp = await signal_status(r)
+        resp = await signal_status(r, r.app.state.settings, r.app.state.signal_setup_action)
         assert resp.status_code == 200
         assert "Neustart erforderlich" in resp.body.decode()
         assert not r.app.state.settings.signal_phone_number
-        assert r.app.state.ctx.signal_task is None
+        assert r.app.state.signal_setup_action.listener is None
         r.app.state.signal_setup_action.get_status.assert_awaited_once()
 
     async def test_qrcode_no_action(self):
         r = _admin()
         r.app.state.signal_action = None
-        resp = await signal_qrcode(r)
+        resp = await signal_qrcode(r, None)
         assert resp.status_code == 404
 
     async def test_qrcode_unavailable(self):
         r = _admin()
         r.app.state.signal_action.get_qr_link = AsyncMock(return_value=None)
-        resp = await signal_qrcode(r)
+        resp = await signal_qrcode(r, r.app.state.signal_action)
         assert resp.status_code == 502
 
     async def test_qrcode_happy_path(self):
         r = _admin()
         r.app.state.signal_action.get_qr_link = AsyncMock(return_value=b"PNGDATA")
-        resp = await signal_qrcode(r)
+        resp = await signal_qrcode(r, r.app.state.signal_action)
         assert resp.status_code == 200
         assert resp.media_type == "image/png"
 
     async def test_link_happy_path(self):
         r = _admin()
-        resp = await signal_link(r)
+        resp = await signal_link(r, r.app.state.signal_setup_action)
         assert resp.status_code == 200
         r.app.state.signal_setup_action.enable_linking.assert_awaited_once()
-        assert r.app.state.signal_disabled is False
 
     async def test_link_rejects_non_admin(self):
-        resp = await signal_link(_authed())
+        resp = await signal_link(_authed(), None)
         assert resp.status_code == 403
 
     async def test_disconnect_happy_path(self):
         r = _admin()
-        resp = await signal_disconnect(r)
+        resp = await signal_disconnect(r, r.app.state.settings, r.app.state.signal_setup_action)
         assert resp.status_code == 200
-        r.app.state.signal_setup_action.disconnect.assert_awaited_once()
-        assert r.app.state.signal_disabled is True
+        r.app.state.signal_setup_action.stop_and_disconnect.assert_awaited_once_with(r.app.state.settings)
 
 
 # ---- Weather Routes (happy / error paths) ----

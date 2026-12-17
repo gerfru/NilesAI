@@ -22,17 +22,18 @@ class SignalSetupAction:
         signal_action: SignalAction,
         *,
         settings_store: SettingsStore,
+        disabled: bool = False,
     ):
         self.signal_action = signal_action
         self.settings_store = settings_store
         self._pending_phone = ""
         self.lock = asyncio.Lock()
+        self.disabled = disabled
+        self.listener: asyncio.Task | None = None
 
     async def get_status(
         self,
         current_settings: Settings,
-        *,
-        signal_disabled: bool = False,
     ) -> dict:
         """Report a saved number as pending until startup activates it."""
         ctx: dict = {
@@ -40,7 +41,7 @@ class SignalSetupAction:
             "signal_phone": "",
         }
 
-        if signal_disabled:
+        if self.disabled:
             return ctx
         if current_settings.signal_phone_number:
             ctx["signal_status"] = "connected"
@@ -63,11 +64,20 @@ class SignalSetupAction:
         return ctx
 
     async def enable_linking(self) -> None:
-        """Clear the disabled flag in DB so auto-discovery works again.
-
-        Route is responsible for also clearing ``app.state.signal_disabled``.
-        """
+        """Allow discovery again only after persistence succeeded."""
         await self.settings_store.delete("signal_disabled")
+        self.disabled = False
+
+    async def stop_and_disconnect(self, settings: Settings) -> bool:
+        if self.listener and not self.listener.done():
+            self.listener.cancel()
+            await asyncio.gather(self.listener, return_exceptions=True)
+        self.listener = None
+        self.disabled = True
+        phone = settings.signal_phone_number
+        settings.signal_phone_number = ""
+        self.signal_action.phone = ""
+        return await self.disconnect(phone)
 
     async def disconnect(self, phone: str) -> bool:
         """Disable locally even when the remote device cannot be unlinked."""

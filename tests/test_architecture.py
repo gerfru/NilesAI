@@ -22,10 +22,7 @@ LEGACY_ROUTERS = {
     "_chat",
     "_contacts",
     "_core",
-    "_notion",
     "_projects",
-    "_settings",
-    "_signal",
     "_weather",
     "_whatsapp",
 }

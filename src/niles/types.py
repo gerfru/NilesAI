@@ -16,9 +16,7 @@ if TYPE_CHECKING:
     from niles.actions.admin import AdminAction
     from niles.actions.briefing import BriefingGenerator
     from niles.actions.contacts import ContactsAction
-    from niles.actions.settings import SettingsAction
     from niles.actions.signal import SignalAction
-    from niles.actions.signal_setup import SignalSetupAction
     from niles.actions.vikunja_setup import VikunjaSetupAction
     from niles.actions.weather import WeatherAction
     from niles.actions.whatsapp import WhatsAppAction
@@ -29,14 +27,12 @@ if TYPE_CHECKING:
     from niles.project_store import ProjectStore
     from niles.http_clients import HttpClients
     from niles.memory.history import ConversationHistory
-    from niles.notion_store import NotionStore
     from niles.settings_store import SettingsStore
     from niles.signal_store import SignalMessageStore
     from niles.sync.caldav import CalDAVSync
     from niles.sync.carddav_manager import CardDAVSourceManager
     from niles.sync.manager import CalendarSourceManager
     from niles.user_store import UserStore
-    from niles.actions.notion import NotionRetriever
     from niles.vikunja_provisioning import VikunjaProvisioner
     from niles.vikunja_store import VikunjaCredentialStore
     from niles.whatsapp_store import WhatsAppSessionStore
@@ -173,7 +169,6 @@ class AppState(Protocol):
     chat_store: ChatStore
     project_store: ProjectStore
     settings_store: SettingsStore
-    settings_action: SettingsAction
     weather_action: WeatherAction
     user_store: UserStore
     admin_action: AdminAction
@@ -186,12 +181,7 @@ class AppState(Protocol):
     wa_setup_action: WhatsAppSetupAction
     vikunja_provisioner: VikunjaProvisioner | None
     briefing_generator: BriefingGenerator
-    scheduler: Any
     signal_action: SignalAction | None
     signal_store: SignalMessageStore | None
-    signal_setup_action: SignalSetupAction | None
     http_clients: HttpClients
-    signal_disabled: bool
     shutdown_event: asyncio.Event
-    notion_retriever: NotionRetriever | None
-    notion_store: NotionStore | None

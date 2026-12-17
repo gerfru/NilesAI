@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp
 
+from .actions.notion_jobs import NotionSetupAction
 from .logging_config import generate_request_id, setup_logging
 from .metrics import HTTP_DURATION, HTTP_REQUESTS
 
@@ -159,7 +160,9 @@ async def _start(
     actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool, resources)
 
     # Notion RAG pipeline
-    notion = await setup_notion_rag(stores["notion_store"], settings, actions["agent"], sched["scheduler"], resources)
+    notion_jobs = await setup_notion_rag(
+        stores["notion_store"], settings, actions["agent"], sched["scheduler"], resources
+    )
 
     # Wire app.state for route handlers
     app.state.settings = settings
@@ -171,7 +174,6 @@ async def _start(
     app.state.chat_store = stores["chat_store"]
     app.state.project_store = stores["project_store"]
     app.state.settings_store = stores["settings_store"]
-    app.state.settings_action = stores["settings_action"]
     app.state.weather_action = stores["weather_action"]
     app.state.user_store = stores["user_store"]
     app.state.admin_action = stores["admin_action"]
@@ -184,22 +186,14 @@ async def _start(
     app.state.wa_setup_action = actions["wa_setup_action"]
     app.state.vikunja_provisioner = stores["vikunja_provisioner"]
     app.state.briefing_generator = sched["briefing_generator"]
-    app.state.scheduler = sched["scheduler"]
     app.state.signal_action = actions["signal_action"]
     app.state.signal_store = actions["signal_store"]
-    app.state.signal_setup_action = actions["signal_setup_action"]
     app.state.http_clients = stores["http_clients"]
-    app.state.notion_store = stores["notion_store"]
-    app.state.notion_retriever = notion["notion_retriever"]
-
-    # Cache signal_disabled flag from DB overrides (avoids DB query on
-    # every 3s HTMX poll in signal_status endpoint).
-    app.state.signal_disabled = stores["overrides"].get("signal_disabled") == "true"
 
     # Start Signal WebSocket listener if phone number is already known
-    signal_task = None
-    if actions["signal_action"] and settings.signal_phone_number and not app.state.signal_disabled:
-        signal_task = jobs.start(signal_listener(app.state, shutdown_event))
+    signal_setup = actions["signal_setup_action"]
+    if signal_setup and settings.signal_phone_number and not signal_setup.disabled:
+        signal_setup.listener = jobs.start(signal_listener(app.state, shutdown_event))
         logger.info("Signal WebSocket listener started")
 
     # Typed startup container — the single source for dependency injection.
@@ -218,7 +212,14 @@ async def _start(
         contact_store=stores["contact_store"],
         event_store=stores["event_store"],
         settings_store=stores["settings_store"],
-        notion_store=stores["notion_store"],
+        notion_setup=NotionSetupAction(
+            settings,
+            stores["settings_store"],
+            stores["notion_store"],
+            actions["agent"],
+            sched["scheduler"],
+            notion_jobs,
+        ),
         signal_store=actions["signal_store"],
         carddav_manager=stores["carddav_manager"],
         caldav_sync=stores["caldav_sync"],
@@ -238,11 +239,8 @@ async def _start(
         calendar_action=sched["calendar_action"],
         briefing_generator=sched["briefing_generator"],
         agent=actions["agent"],
-        notion_jobs=notion["notion_jobs"],
-        notion_retriever=notion["notion_retriever"],
         scheduler=sched["scheduler"],
         jobs=jobs,
-        signal_task=signal_task,
         encryptor=encryptor,
         overrides=stores["overrides"],
     )

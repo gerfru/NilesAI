@@ -15,16 +15,18 @@ from ._core import (
     templates,
 )
 
+from ._deps import Agent, NotionSetup
+
 logger = logging.getLogger(__name__)
 
 
-async def _notion_status_ctx(request: Request) -> dict[str, Any]:
+async def _notion_status_ctx(setup: NotionSetup) -> dict[str, Any]:
     """Build template context for notion_status.html fragment."""
-    settings = request.app.state.settings
+    settings = setup.settings
     connected = settings.feature_notion and bool(settings.notion_token)
     ctx: dict = {"connected": connected, "notion_error": None}
     if not connected:
-        stored = await request.app.state.settings_store.get_all()
+        stored = await setup.settings_store.get_all()
         ctx["cleanup_pending"] = stored.get("notion_cleanup_pending") is True
         ctx["notion_pending"] = bool(stored.get("feature_notion") and stored.get("notion_token"))
         return ctx
@@ -36,7 +38,7 @@ async def _notion_status_ctx(request: Request) -> dict[str, Any]:
     else:
         ctx["notion_token_masked"] = "****"  # noqa: S105
 
-    notion_store = request.app.state.notion_store
+    notion_store = setup.store
     try:
         stats = await notion_store.get_page_stats()
         ctx["page_count"] = stats["cnt"]
@@ -58,13 +60,13 @@ async def _notion_status_ctx(request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/notion/status", response_class=HTMLResponse)
-async def notion_status(request: Request) -> Response:
+async def notion_status(request: Request, setup: NotionSetup) -> Response:
     """Return Notion connection status fragment."""
     user = _get_session_user(request)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    ctx = await _notion_status_ctx(request)
+    ctx = await _notion_status_ctx(setup)
     return templates.TemplateResponse(
         request,
         "fragments/notion_status.html",
@@ -75,6 +77,7 @@ async def notion_status(request: Request) -> Response:
 @router.post("/api/notion/connect", response_class=HTMLResponse)
 async def notion_connect(
     request: Request,
+    setup: NotionSetup,
     token: str = Form(...),
 ) -> Response:
     """Validate and persist the connection for the next startup."""
@@ -90,12 +93,12 @@ async def notion_connect(
             {"connected": False, "notion_error": "Token darf nicht leer sein."},
         )
 
-    async with request.app.state.ctx.notion_connection_lock:
-        return await _connect(request, token)
+    async with setup.lock:
+        return await _connect(request, setup, token)
 
 
-async def _connect(request: Request, token: str) -> Response:
-    ctx = await _notion_status_ctx(request)
+async def _connect(request: Request, setup: NotionSetup, token: str) -> Response:
+    ctx = await _notion_status_ctx(setup)
     if ctx.get("cleanup_pending") or ctx.get("notion_pending"):
         return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
     if ctx["connected"]:
@@ -105,7 +108,7 @@ async def _connect(request: Request, token: str) -> Response:
     # Test connection before persisting
     from ...sync.notion import NotionSync
 
-    test_sync = NotionSync(request.app.state.notion_store, token)
+    test_sync = NotionSync(setup.store, token)
     try:
         ok, message = await test_sync.test_connection()
     finally:
@@ -118,9 +121,8 @@ async def _connect(request: Request, token: str) -> Response:
         )
 
     # Persist settings
-    settings_store = request.app.state.settings_store
     try:
-        await settings_store.enable_notion(token)
+        await setup.settings_store.enable_notion(token)
     except (ValueError, OSError, RuntimeError) as exc:
         logger.error("Failed to save Notion configuration: %s", type(exc).__name__)
         return templates.TemplateResponse(
@@ -140,15 +142,15 @@ async def _connect(request: Request, token: str) -> Response:
 
 
 @router.post("/api/notion/disconnect", response_class=HTMLResponse)
-async def notion_disconnect(request: Request) -> Response:
+async def notion_disconnect(request: Request, setup: NotionSetup) -> Response:
     """Remove Notion token and clear all synced data."""
     _user, error = await _require_admin(request)
     if error:
         return error
 
-    async with request.app.state.ctx.notion_connection_lock:
+    async with setup.lock:
         try:
-            await request.app.state.settings_store.disable_notion()
+            await setup.settings_store.disable_notion()
         except (RuntimeError, OSError) as exc:
             logger.error("Notion deactivation failed: %s", type(exc).__name__)
             return templates.TemplateResponse(
@@ -157,7 +159,7 @@ async def notion_disconnect(request: Request) -> Response:
                 {"notion_error": "Deaktivierung fehlgeschlagen. Bitte erneut versuchen.", "disconnect_failed": True},
             )
         try:
-            await _stop_and_clear(request)
+            await setup.stop_and_clear()
         except (RuntimeError, OSError) as exc:
             logger.error("Notion cleanup failed: %s", type(exc).__name__)
             return templates.TemplateResponse(
@@ -168,65 +170,46 @@ async def notion_disconnect(request: Request) -> Response:
     return templates.TemplateResponse(request, "fragments/notion_status.html", {"connected": False})
 
 
-async def _stop_and_clear(request: Request) -> None:
-    state = request.app.state
-    state.settings.feature_notion = False
-    state.settings.notion_token = ""
-    state.notion_retriever = None
-    state.ctx.notion_retriever = None
-    state.agent.set_notion_retriever(None)
-
-    # Remove scheduler job
-    scheduler = getattr(request.app.state, "scheduler", None)
-    if scheduler and scheduler.get_job("notion_sync"):
-        scheduler.remove_job("notion_sync")
-
-    if state.ctx.notion_jobs:
-        await state.ctx.notion_jobs.close()
-        state.ctx.notion_jobs = None
-    await state.notion_store.clear_all()
-
-
-async def _trigger(request: Request, *, reembed: bool) -> Response:
-    jobs = request.app.state.ctx.notion_jobs
+async def _trigger(request: Request, setup: NotionSetup, *, reembed: bool) -> Response:
+    jobs = setup.jobs
     error = None
     if not jobs:
         error = "Notion Sync nicht verfuegbar."
     elif not jobs.start(reembed=reembed):
         error = "Sync laeuft bereits."
-    ctx = await _notion_status_ctx(request)
+    ctx = await _notion_status_ctx(setup)
     ctx["notion_error"] = error
     return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
 
 
 @router.post("/api/notion/sync", response_class=HTMLResponse)
-async def notion_sync_trigger(request: Request) -> Response:
+async def notion_sync_trigger(request: Request, setup: NotionSetup) -> Response:
     """Trigger a manual Notion sync + embed in the background."""
     _user, error = await _require_admin(request)
     if error:
         return error
 
-    return await _trigger(request, reembed=False)
+    return await _trigger(request, setup, reembed=False)
 
 
 @router.post("/api/notion/reembed", response_class=HTMLResponse)
-async def notion_force_reembed(request: Request) -> Response:
+async def notion_force_reembed(request: Request, setup: NotionSetup) -> Response:
     """Force re-embedding of all Notion pages (e.g. after model/prefix change)."""
     _user, error = await _require_admin(request)
     if error:
         return error
 
-    return await _trigger(request, reembed=True)
+    return await _trigger(request, setup, reembed=True)
 
 
 @router.post("/api/notion/search", response_model=None)
-async def notion_search(request: Request, query: str = Form(...)) -> Response | dict[str, Any]:
+async def notion_search(request: Request, agent: Agent, query: str = Form(...)) -> Response | dict[str, Any]:
     """Direct Notion search (bypasses LLM tool selection)."""
     _user, error = await _require_auth_and_csrf(request)
     if error:
         return error
 
-    retriever = getattr(request.app.state, "notion_retriever", None)
+    retriever = agent.notion_retriever
     if not retriever:
         return JSONResponse(
             status_code=404,

@@ -19,7 +19,7 @@ from .actions.admin import AdminAction
 from .actions.briefing import BriefingGenerator
 from .actions.calendar import CalendarAction
 from .actions.contacts import ContactsAction
-from .actions.notion_jobs import NotionJobs
+from .actions.notion_jobs import NotionJobs, NotionSetupAction
 from .actions.settings import SettingsAction
 from .actions.signal import SignalAction
 from .actions.signal_setup import SignalSetupAction
@@ -130,7 +130,9 @@ class StartupContext:
     contact_store: ContactStore
     event_store: EventStore
     settings_store: SettingsStore
-    notion_store: NotionStore
+    notion_setup: NotionSetupAction
+    settings_action: SettingsAction
+    agent: NilesAgent
     signal_store: SignalMessageStore | None = None
 
     # Managers
@@ -142,7 +144,6 @@ class StartupContext:
 
     # Actions
     admin_action: AdminAction | None = None
-    settings_action: SettingsAction | None = None
     weather_action: WeatherAction | None = None
     contacts_action: ContactsAction | None = None
     whatsapp_action: WhatsAppAction | None = None
@@ -153,17 +154,10 @@ class StartupContext:
     signal_setup_action: SignalSetupAction | None = None
     calendar_action: CalendarAction | None = None
     briefing_generator: BriefingGenerator | None = None
-    agent: NilesAgent | None = None
-
-    # Notion RAG
-    notion_jobs: NotionJobs | None = None
-    notion_connection_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    notion_retriever: object | None = None
 
     # Scheduler & tasks
     jobs: BackgroundJobs = field(default_factory=BackgroundJobs)
     scheduler: object | None = None
-    signal_task: asyncio.Task | None = None
     encryptor: FieldEncryptor | None = None
 
     # DB overrides snapshot
@@ -499,7 +493,11 @@ async def setup_mcp_and_actions(
         signal_action = SignalAction(settings)
         resources.push_async_callback(signal_action.close)
         signal_store = SignalMessageStore(pool)
-        signal_setup_action = SignalSetupAction(signal_action, settings_store=stores["settings_store"])
+        signal_setup_action = SignalSetupAction(
+            signal_action,
+            settings_store=stores["settings_store"],
+            disabled=stores["overrides"].get("signal_disabled") == "true",
+        )
         logger.info("Signal integration enabled (%s)", settings.signal_phone_number)
 
     # Agent
@@ -535,15 +533,10 @@ async def setup_mcp_and_actions(
 
 async def setup_notion_rag(
     store: NotionStore, settings: Settings, agent: NilesAgent, scheduler: Any, resources: AsyncExitStack
-) -> dict[str, Any]:
+) -> NotionJobs | None:
     """Initialize Notion RAG pipeline (sync, embeddings, retrieval) if enabled."""
-    result = {
-        "notion_jobs": None,
-        "notion_retriever": None,
-    }
-
     if not (settings.feature_notion and settings.notion_token):
-        return result
+        return None
 
     from .sync.notion import NotionSync
     from .sync.notion_embeddings import NotionEmbeddingPipeline
@@ -599,7 +592,4 @@ async def setup_notion_rag(
     # Wire retriever into agent
     agent.set_notion_retriever(notion_retriever)
 
-    return {
-        "notion_jobs": notion_jobs,
-        "notion_retriever": notion_retriever,
-    }
+    return notion_jobs
