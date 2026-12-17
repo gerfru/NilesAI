@@ -776,7 +776,7 @@ async def _handle_envelope(app_state, data: dict): ...
 
 > **Known Limitation:** Self-chat via "Note to Self" does not work due to an upstream signal-cli bug ([#1930](https://github.com/AsamK/signal-cli/issues/1930)). As a linked device, signal-cli cannot parse SyncMessage envelopes -- the message text is lost (`syncMessage: {}` or `InvalidMessageStructureException`). Affects all versions up to v0.13.24. The self-chat code path is implemented and tested but cannot be exercised until a fixed signal-cli release is available.
 
-**Dynamic start:** The listener can be started dynamically after QR-code linking via `_ensure_signal_listener()` in `web/_signal.py`, without requiring a container restart.
+**Activation:** QR-code linking saves the discovered number. Restart Niles manually to start the listener. Disconnect stops the listener immediately and disables discovery until linking is requested again.
 
 ### 3.14 Signal Action (`src/niles/actions/signal.py`)
 

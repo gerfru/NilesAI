@@ -198,10 +198,9 @@ async def _start(
 
     # Start Signal WebSocket listener if phone number is already known
     signal_task = None
-    if actions["signal_action"] and settings.signal_phone_number:
+    if actions["signal_action"] and settings.signal_phone_number and not app.state.signal_disabled:
         signal_task = jobs.start(signal_listener(app.state, shutdown_event))
         logger.info("Signal WebSocket listener started")
-    app.state.signal_task = signal_task
 
     # Typed startup container — the single source for dependency injection.
     # Routes migrated to Depends() read from here (see sources/web/_deps.py);

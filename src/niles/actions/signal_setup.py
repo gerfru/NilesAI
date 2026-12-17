@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Signal device setup and teardown for the Settings UI."""
 
+import asyncio
 import logging
 
 from ..config import Settings
@@ -13,9 +14,7 @@ logger = logging.getLogger(__name__)
 class SignalSetupAction:
     """Manage Signal device linking (connect/disconnect/status).
 
-    Handles signal-cli-rest-api calls + settings persistence.
-    Routes manage app.state lifecycle (listener task, disabled flag cache,
-    Settings object swap) because those are web-specific runtime concerns.
+    Persist newly linked numbers without changing the active listener.
     """
 
     def __init__(
@@ -26,6 +25,8 @@ class SignalSetupAction:
     ):
         self.signal_action = signal_action
         self.settings_store = settings_store
+        self._pending_phone = ""
+        self.lock = asyncio.Lock()
 
     async def get_status(
         self,
@@ -33,42 +34,31 @@ class SignalSetupAction:
         *,
         signal_disabled: bool = False,
     ) -> dict:
-        """Return Signal connection status for template context.
-
-        Returns dict with keys:
-            signal_status: "connected" | "disconnected"
-            signal_phone: str (phone number or "")
-            phone_discovered: str | None (newly discovered phone, or None)
-
-        The ``phone_discovered`` field signals to the route that a phone was
-        auto-discovered and app.state needs updating.  This avoids the action
-        having to mutate app.state directly.
-        """
+        """Report a saved number as pending until startup activates it."""
         ctx: dict = {
             "signal_status": "disconnected",
             "signal_phone": "",
-            "phone_discovered": None,
         }
 
-        # Already known
+        if signal_disabled:
+            return ctx
         if current_settings.signal_phone_number:
             ctx["signal_status"] = "connected"
             ctx["signal_phone"] = current_settings.signal_phone_number
             return ctx
 
-        # Intentionally disabled — skip auto-discovery
-        if signal_disabled:
+        if self._pending_phone:
+            ctx.update(signal_status="pending", signal_phone=self._pending_phone)
             return ctx
 
         # Auto-discover via signal-cli-rest-api
         accounts = await self.signal_action.get_accounts()
         if accounts:
             phone = accounts[0]
-            logger.info("Signal phone auto-discovered: %s", phone)
             await self.settings_store.set("signal_phone_number", phone)
-            ctx["signal_status"] = "connected"
+            self._pending_phone = phone
+            ctx["signal_status"] = "pending"
             ctx["signal_phone"] = phone
-            ctx["phone_discovered"] = phone
 
         return ctx
 
@@ -79,21 +69,16 @@ class SignalSetupAction:
         """
         await self.settings_store.delete("signal_disabled")
 
-    async def disconnect(self, phone: str) -> None:
-        """Unlink device via signal-cli-rest-api and clear settings in DB.
-
-        Route is responsible for:
-        - Cancelling the WebSocket listener task
-        - Updating ``app.state.settings``
-        - Setting ``app.state.signal_disabled = True``
-        - Clearing ``signal_action.phone``
-        """
-        if phone:
-            try:
-                await self.signal_action.unlink(phone)
-            except Exception:
-                logger.warning("Signal unlink failed for %s, proceeding with cleanup", phone)
-
-        await self.settings_store.delete("signal_phone_number")
-        await self.settings_store.set("signal_disabled", "true")
-        logger.info("Signal disconnected (API + DB)")
+    async def disconnect(self, phone: str) -> bool:
+        """Disable locally even when the remote device cannot be unlinked."""
+        self._pending_phone = phone or self._pending_phone
+        await self.settings_store.set_many({"signal_phone_number": "", "signal_disabled": "true"})
+        number = self._pending_phone
+        self._pending_phone = ""
+        if not number:
+            return True
+        try:
+            return await self.signal_action.unlink(number)
+        except (OSError, RuntimeError) as exc:
+            logger.warning("Signal unlink failed: %s", type(exc).__name__)
+            return False
