@@ -18,6 +18,86 @@ class ContactStore:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
 
+    async def migrate_source(self, url: str, user: str, password: str) -> bool:
+        """Import the legacy global address book only before the first source exists."""
+        result = await self.pool.execute(
+            """
+            INSERT INTO carddav_sources (name, url, auth_user, auth_password)
+            SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM carddav_sources)
+            ON CONFLICT DO NOTHING
+            """,
+            "CardDAV (migriert)",
+            url,
+            user,
+            password,
+        )
+        return result == "INSERT 0 1"
+
+    async def add_source(self, name: str, url: str, user: str, password: str, user_id: int | None) -> dict:
+        row = await self.pool.fetchrow(
+            """
+            INSERT INTO carddav_sources (name, url, auth_user, auth_password, user_id)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, name, url, auth_user, user_id, last_synced, last_error, created_at
+            """,
+            name,
+            url,
+            user,
+            password,
+            user_id,
+        )
+        return dict(row)
+
+    async def remove_source(self, source_id: int, user_id: int | None) -> bool:
+        result = await self.pool.execute(
+            "DELETE FROM carddav_sources WHERE id = $1 AND user_id = $2", source_id, user_id
+        )
+        return result == "DELETE 1"
+
+    async def get_sources(self, user_id: int) -> list[dict]:
+        rows = await self.pool.fetch(
+            """
+            SELECT id, name, url, auth_user, user_id, last_synced, last_error, created_at
+            FROM carddav_sources WHERE user_id = $1 ORDER BY created_at
+            """,
+            user_id,
+        )
+        return [dict(row) for row in rows]
+
+    async def source_count(self) -> int:
+        return int(await self.pool.fetchval("SELECT COUNT(*) FROM carddav_sources"))
+
+    async def claim_orphan_sources(self, user_id: int) -> int:
+        async with self.pool.acquire() as conn, conn.transaction():
+            result = await conn.execute("UPDATE carddav_sources SET user_id = $1 WHERE user_id IS NULL", user_id)
+            await conn.execute("UPDATE contacts SET user_id = $1 WHERE user_id IS NULL", user_id)
+        return int(result.split()[-1])
+
+    async def all_sources_for_sync(self) -> list[dict]:
+        """Scheduler-only: credentials for the global sync, including legacy sources."""
+        rows = await self.pool.fetch("SELECT id, url, auth_user, auth_password, user_id FROM carddav_sources")
+        return [dict(row) for row in rows]
+
+    async def source_for_sync(self, source_id: int, user_id: int | None) -> dict | None:
+        row = await self.pool.fetchrow(
+            "SELECT id, url, auth_user, auth_password, user_id FROM carddav_sources WHERE id = $1 AND user_id = $2",
+            source_id,
+            user_id,
+        )
+        return dict(row) if row else None
+
+    async def record_sync(self, source_id: int, user_id: int | None, error: str | None = None) -> None:
+        await self.pool.execute(
+            """
+            UPDATE carddav_sources SET last_error = $3,
+                last_synced = CASE WHEN $3::text IS NULL THEN NOW() ELSE last_synced END
+            WHERE id = $1 AND user_id IS NOT DISTINCT FROM $2
+            """,
+            source_id,
+            user_id,
+            error,
+        )
+
     async def upsert_with_phones(self, contact: Mapping, *, user_id: int | None, source_id: int | None) -> None:
         """Replace one CardDAV contact and its phone snapshot atomically."""
         phones: Sequence[tuple[str, str]] = contact["phones"]

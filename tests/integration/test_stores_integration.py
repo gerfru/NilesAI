@@ -87,6 +87,15 @@ class TestSettingsStore:
 
 
 class TestWhatsAppSessionStore:
+    async def test_briefing_requires_connected_number(self, pool_in_tx, seed_user):
+        store = WhatsAppSessionStore(pool_in_tx)
+        await store.upsert_session(seed_user, "briefing", "disconnected", "123")
+        assert await store.get_briefing_session() is None
+        await store.upsert_session(seed_user, "briefing", "connected")
+        assert await store.get_briefing_session() is None
+        await store.update_status(seed_user, "connected", "123")
+        assert await store.get_briefing_session() == await store.get_session(seed_user)
+
     async def test_upsert_and_get(self, pool_in_tx, seed_user):
         store = WhatsAppSessionStore(pool_in_tx)
         await store.upsert_session(

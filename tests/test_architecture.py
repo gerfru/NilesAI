@@ -12,9 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1] / "src" / "niles"
 LEGACY_SQL = {
     "actions.notion": 1,
-    "jobs.briefing": 1,
     "sync.caldav": 3,
-    "sync.carddav_manager": 14,
     "sync.manager": 10,
     "sync.notion": 3,
     "sync.notion_embeddings": 7,
@@ -22,8 +20,6 @@ LEGACY_SQL = {
 LEGACY_DRIVERS = {
     "actions.notion",
     "sync.caldav",
-    "sync.carddav",
-    "sync.carddav_manager",
     "sync.manager",
     "sync.notion",
     "sync.notion_embeddings",

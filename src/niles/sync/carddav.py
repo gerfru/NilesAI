@@ -4,7 +4,6 @@
 import logging
 import re
 
-import asyncpg
 import httpx
 
 from niles.contact_store import ContactStore
@@ -27,7 +26,7 @@ class CardDAVSync:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        contacts: ContactStore,
         *,
         carddav_url: str,
         auth: tuple[str, str],
@@ -35,7 +34,7 @@ class CardDAVSync:
         source_id: int | None = None,
         client: httpx.AsyncClient,
     ):
-        self._contacts = ContactStore(pool)
+        self._contacts = contacts
         self.carddav_url = carddav_url
         self.auth = auth
         self.user_id = user_id

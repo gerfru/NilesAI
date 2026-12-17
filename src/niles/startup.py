@@ -285,8 +285,8 @@ async def setup_stores(
     weather_action = WeatherAction(settings_store, http_client=http_clients.geocoding)
 
     # CardDAV Source Manager
-    carddav_manager = CardDAVSourceManager(pool, encryptor=encryptor, client=http_clients.general)
-    await carddav_manager.initialize()
+    carddav_manager = CardDAVSourceManager(contact_store, encryptor=encryptor, client=http_clients.general)
+    await carddav_manager.initialize(overrides)
 
     # CalDAV Sync (legacy discover_collections)
     caldav_sync = None
@@ -347,8 +347,8 @@ async def setup_scheduler(
     http_clients = stores["http_clients"]
 
     # CardDAV daily sync
-    carddav_sources = await carddav_manager.get_sources()
-    if carddav_sources:
+    source_count = await stores["contact_store"].source_count()
+    if source_count:
         scheduler.add_job(
             jobs.scheduled(carddav_manager.sync_all),
             "cron",
@@ -361,7 +361,7 @@ async def setup_scheduler(
         jobs.start(carddav_manager.sync_all())
         logger.info(
             "CardDAV sync scheduled (daily at 03:00), %d source(s)",
-            len(carddav_sources),
+            source_count,
         )
 
     # Calendar source sync

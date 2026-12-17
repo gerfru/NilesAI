@@ -17,6 +17,17 @@ class WhatsAppSessionStore:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
 
+    async def get_briefing_session(self) -> WhatsAppSession | None:
+        """Resolve the scheduled briefing's recipient and owner in the same query."""
+        try:
+            row = await self.pool.fetchrow(
+                "SELECT phone_number, instance_name, user_id, status FROM whatsapp_sessions "
+                "WHERE status = 'connected' AND phone_number IS NOT NULL LIMIT 1"
+            )
+        except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
+            raise RuntimeError("Could not load the briefing session") from exc
+        return cast(WhatsAppSession, dict(row)) if row else None
+
     async def get_session(self, user_id: int) -> WhatsAppSession | None:
         """Get WhatsApp session for a user."""
         row = await self.pool.fetchrow(
