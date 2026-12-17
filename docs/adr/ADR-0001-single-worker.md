@@ -27,6 +27,12 @@ For a self-hosted single-user-household butler the throughput of one worker is a
 
 ## Consequences
 
+The FastAPI lifespan owns the initial sync tasks and tracks active scheduled
+coroutines. On shutdown it pauses scheduling, signals listeners, allows a short
+grace period, then cancels and awaits unfinished work before closing clients
+and the database pool. Resources are registered for cleanup during startup so
+a failed initialization also releases previously opened connections.
+
 - Simplicity: no Redis/shared-store dependency, no sticky-session requirement at the
   reverse proxy, straightforward local reasoning about state.
 - Hard ceiling: throughput and availability are bounded by one process; a crash drops

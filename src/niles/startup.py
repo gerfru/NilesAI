@@ -4,8 +4,10 @@
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, wraps
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +49,52 @@ from .vikunja_store import VikunjaCredentialStore
 from .whatsapp_store import WhatsAppSessionStore
 
 logger = logging.getLogger(__name__)
+
+
+class BackgroundJobs:
+    """Own startup tasks and track scheduled coroutines until their cleanup finishes."""
+
+    def __init__(self) -> None:
+        self._active: set[asyncio.Task[Any]] = set()
+        self._closing = False
+
+    def start(self, job: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        if self._closing:
+            job.close()
+            raise RuntimeError("Background jobs are shutting down")
+        task = asyncio.create_task(job)
+        self._active.add(task)
+        task.add_done_callback(self._completed)
+        return task
+
+    def _completed(self, task: asyncio.Task[Any]) -> None:
+        self._active.discard(task)
+        if not task.cancelled() and (error := task.exception()):
+            logger.error("Background job failed: %s", task.get_name(), exc_info=error)
+
+    def scheduled[**P, T](self, job: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T | None]]:
+        @wraps(job)
+        async def run(*args: P.args, **kwargs: P.kwargs) -> T | None:
+            if self._closing:
+                return None
+            task = asyncio.current_task()
+            if task is None:
+                raise RuntimeError("Scheduled job requires an asyncio task")
+            self._active.add(task)
+            try:
+                return await job(*args, **kwargs)
+            finally:
+                self._active.discard(task)
+
+        return run
+
+    async def stop(self) -> None:
+        self._closing = True
+        if self._active:
+            _, pending = await asyncio.wait(self._active.copy(), timeout=0.5)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
 
 def _parse_briefing_time(time_str: str) -> tuple[int, int]:
@@ -114,6 +162,7 @@ class StartupContext:
     notion_summarizer: object | None = None
 
     # Scheduler & tasks
+    jobs: BackgroundJobs = field(default_factory=BackgroundJobs)
     scheduler: object | None = None
     signal_task: asyncio.Task | None = None
     encryptor: FieldEncryptor | None = None
@@ -189,6 +238,7 @@ async def setup_stores(
     pool: asyncpg.Pool,
     settings: Settings,
     encryptor: FieldEncryptor | None,
+    resources: AsyncExitStack,
 ) -> dict[str, Any]:
     """Initialize all data stores, managers, and apply DB overrides."""
     memory = MemoryStore(pool)
@@ -229,6 +279,7 @@ async def setup_stores(
 
     notion_store = NotionStore(pool)
     http_clients = HttpClients(settings)
+    resources.push_async_callback(http_clients.close_all)
     settings_action = SettingsAction(settings_store, http_client=http_clients.general)
     weather_action = WeatherAction(settings_store, http_client=http_clients.geocoding)
 
@@ -282,7 +333,9 @@ async def setup_stores(
     }
 
 
-async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, Any]) -> dict[str, Any]:
+async def setup_scheduler(
+    app_state: Any, settings: Settings, stores: dict[str, Any], jobs: BackgroundJobs
+) -> dict[str, Any]:
     """Create APScheduler and register CardDAV, Calendar, and Briefing jobs."""
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -296,7 +349,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
     carddav_sources = await carddav_manager.get_sources()
     if carddav_sources:
         scheduler.add_job(
-            carddav_manager.sync_all,
+            jobs.scheduled(carddav_manager.sync_all),
             "cron",
             hour=3,
             minute=0,
@@ -304,7 +357,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
             max_instances=1,
             misfire_grace_time=300,
         )
-        asyncio.create_task(carddav_manager.sync_all())
+        jobs.start(carddav_manager.sync_all())
         logger.info(
             "CardDAV sync scheduled (daily at 03:00), %d source(s)",
             len(carddav_sources),
@@ -318,7 +371,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
 
     if calendar_sources:
         scheduler.add_job(
-            calendar_manager.sync_all,
+            jobs.scheduled(calendar_manager.sync_all),
             "cron",
             hour=3,
             minute=20,
@@ -326,7 +379,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
             max_instances=1,
             misfire_grace_time=300,
         )
-        asyncio.create_task(calendar_manager.sync_all())
+        jobs.start(calendar_manager.sync_all())
         logger.info(
             "Calendar source sync scheduled (daily at 03:20), %d source(s)",
             len(calendar_sources),
@@ -346,7 +399,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
     if settings.feature_briefing_daily:
         hour, minute = _parse_briefing_time(settings.briefing_daily_time)
         scheduler.add_job(
-            send_daily_briefing,
+            jobs.scheduled(send_daily_briefing),
             "cron",
             args=[app_state],
             day_of_week="mon-fri",
@@ -362,7 +415,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
     if settings.feature_briefing_weekly:
         hour, minute = _parse_briefing_time(settings.briefing_weekly_time)
         scheduler.add_job(
-            send_weekly_briefing,
+            jobs.scheduled(send_weekly_briefing),
             "cron",
             args=[app_state],
             day_of_week="mon",
@@ -378,7 +431,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
     # Conversation history pruning (weekly, Sunday 04:00)
     history = stores["history"]
     scheduler.add_job(
-        history.prune,
+        jobs.scheduled(history.prune),
         "cron",
         kwargs={"retention_days": settings.history_retention_days},
         day_of_week="sun",
@@ -390,8 +443,6 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
     )
     logger.info("History pruning scheduled (Sun 04:00, retention=%d days)", settings.history_retention_days)
 
-    scheduler.start()
-
     return {
         "scheduler": scheduler,
         "calendar_action": calendar_action,
@@ -400,7 +451,7 @@ async def setup_scheduler(app_state: Any, settings: Settings, stores: dict[str, 
 
 
 async def setup_mcp_and_actions(
-    settings: Settings, stores: dict[str, Any], calendar_action: Any, pool: asyncpg.Pool
+    settings: Settings, stores: dict[str, Any], calendar_action: Any, pool: asyncpg.Pool, resources: AsyncExitStack
 ) -> dict[str, Any]:
     """Set up MCP servers, create all action objects, and build the agent."""
     # MCP env vars (read once at subprocess startup)
@@ -414,6 +465,7 @@ async def setup_mcp_and_actions(
         os.environ["BRAVE_SEARCH_API_KEY"] = require_search_key(settings)
 
     mcp_manager = MCPManager()
+    resources.push_async_callback(mcp_manager.stop_all)
     await mcp_manager.start_all()
 
     http_clients = stores["http_clients"]
@@ -444,6 +496,7 @@ async def setup_mcp_and_actions(
     signal_setup_action = None
     if settings.signal_api_url:
         signal_action = SignalAction(settings)
+        resources.push_async_callback(signal_action.close)
         signal_store = SignalMessageStore(pool)
         signal_setup_action = SignalSetupAction(signal_action, settings_store=stores["settings_store"])
         logger.info("Signal integration enabled (%s)", settings.signal_phone_number)
@@ -479,7 +532,9 @@ async def setup_mcp_and_actions(
     }
 
 
-async def setup_notion_rag(pool: asyncpg.Pool, settings: Settings, agent: Any, scheduler: Any) -> dict[str, Any]:
+async def setup_notion_rag(
+    pool: asyncpg.Pool, settings: Settings, agent: Any, scheduler: Any, jobs: BackgroundJobs, resources: AsyncExitStack
+) -> dict[str, Any]:
     """Initialize Notion RAG pipeline (sync, embeddings, retrieval) if enabled."""
     result = {
         "notion_sync": None,
@@ -502,12 +557,14 @@ async def setup_notion_rag(pool: asyncpg.Pool, settings: Settings, agent: Any, s
         ollama_base_url=settings.llm_base_url,
         model=settings.notion_embedding_model,
     )
+    resources.push_async_callback(ollama_embedder.close)
     notion_summarizer = NotionSummarizer(
         ollama_base_url=settings.llm_base_url,
         model=settings.notion_summary_model or settings.llm_model,
         max_input_chars=settings.notion_summary_max_input,
         max_tokens=settings.notion_summary_max_tokens,
     )
+    resources.push_async_callback(notion_summarizer.close)
     notion_sync = NotionSync(pool, settings.notion_token)
     notion_embedder = NotionEmbeddingPipeline(
         pool=pool,
@@ -534,7 +591,7 @@ async def setup_notion_rag(pool: asyncpg.Pool, settings: Settings, agent: Any, s
 
     if settings.notion_sync_interval > 0:
         scheduler.add_job(
-            notion_sync_and_embed,
+            jobs.scheduled(notion_sync_and_embed),
             "interval",
             minutes=settings.notion_sync_interval,
             id="notion_sync",
@@ -544,7 +601,7 @@ async def setup_notion_rag(pool: asyncpg.Pool, settings: Settings, agent: Any, s
         logger.info("Notion sync scheduled (every %d min)", settings.notion_sync_interval)
     else:
         logger.info("Notion auto-sync disabled (interval=0)")
-    asyncio.create_task(notion_sync_and_embed())
+    jobs.start(notion_sync_and_embed())
 
     # Wire retriever into agent
     agent.notion_retriever = notion_retriever

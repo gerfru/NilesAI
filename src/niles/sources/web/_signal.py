@@ -40,7 +40,7 @@ async def _ensure_signal_listener(app: FastAPI) -> None:
     app.state.signal_task = sentinel
 
     try:
-        task = asyncio.create_task(signal_listener(app.state, shutdown_event))
+        task = app.state.ctx.jobs.start(signal_listener(app.state, shutdown_event))
         app.state.signal_task = task
     except Exception:
         app.state.signal_task = None

@@ -12,7 +12,7 @@ import sys
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
@@ -36,6 +36,7 @@ from .sources.signal import signal_listener
 from .sources.web import router as web_router
 from .sources.whatsapp import router as whatsapp_router
 from .startup import (
+    BackgroundJobs,
     StartupContext,
     schema_error,
     setup_database,
@@ -115,22 +116,50 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "Set BASE_URL in .env for a stable redirect URI."
         )
 
-    # Core infrastructure
+    async with AsyncExitStack() as resources:
+        jobs = BackgroundJobs()
+        shutdown_event = asyncio.Event()
+        app.state.shutdown_event = shutdown_event
+        try:
+            await _start(app, settings, resources, jobs, shutdown_event)
+            scheduler = app.state.ctx.scheduler
+            scheduler.start()
+            try:
+                yield
+            finally:
+                scheduler.pause()
+                resources.push_async_callback(_stop_scheduler, scheduler)
+        finally:
+            shutdown_event.set()
+            await jobs.stop()
+    logger.info("Niles Core shut down.")
+
+
+async def _stop_scheduler(scheduler: Any) -> None:
+    scheduler.shutdown(wait=False)
+    # AsyncIOScheduler queues shutdown on the event loop.
+    await asyncio.sleep(0)
+
+
+async def _start(
+    app: FastAPI, settings: Settings, resources: AsyncExitStack, jobs: BackgroundJobs, shutdown_event: asyncio.Event
+) -> None:
     pool = await setup_database(settings)
+    resources.push_async_callback(pool.close)
     encryptor = setup_encryptor(settings)
 
     # Data stores, managers, and DB overrides
-    stores = await setup_stores(pool, settings, encryptor)
+    stores = await setup_stores(pool, settings, encryptor, resources)
     settings = stores["settings"]  # may include DB overrides
 
     # Scheduler + calendar + briefing
-    sched = await setup_scheduler(app.state, settings, stores)
+    sched = await setup_scheduler(app.state, settings, stores, jobs)
 
     # MCP servers, actions, agent
-    actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool)
+    actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool, resources)
 
     # Notion RAG pipeline
-    notion = await setup_notion_rag(pool, settings, actions["agent"], sched["scheduler"])
+    notion = await setup_notion_rag(pool, settings, actions["agent"], sched["scheduler"], jobs, resources)
 
     # Wire app.state for route handlers
     app.state.settings = settings
@@ -171,14 +200,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # every 3s HTMX poll in signal_status endpoint).
     app.state.signal_disabled = stores["overrides"].get("signal_disabled") == "true"
 
-    # Shutdown event for SSE drain
-    shutdown_event = asyncio.Event()
-    app.state.shutdown_event = shutdown_event
-
     # Start Signal WebSocket listener if phone number is already known
     signal_task = None
     if actions["signal_action"] and settings.signal_phone_number:
-        signal_task = asyncio.create_task(signal_listener(app.state, shutdown_event))
+        signal_task = jobs.start(signal_listener(app.state, shutdown_event))
         logger.info("Signal WebSocket listener started")
     app.state.signal_task = signal_task
 
@@ -224,37 +249,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ollama_embedder=notion["ollama_embedder"],
         notion_summarizer=notion["notion_summarizer"],
         scheduler=sched["scheduler"],
+        jobs=jobs,
         signal_task=signal_task,
         encryptor=encryptor,
         overrides=stores["overrides"],
     )
-
-    yield
-
-    # Shutdown — signal SSE streams to close gracefully
-    logger.info("Shutdown initiated, draining SSE connections...")
-    shutdown_event.set()
-    await asyncio.sleep(0.5)
-
-    sig_task = getattr(app.state, "signal_task", None)
-    if sig_task and not sig_task.done():
-        sig_task.cancel()
-        try:
-            await sig_task
-        except asyncio.CancelledError:
-            pass
-
-    if actions["signal_action"]:
-        await actions["signal_action"].close()
-    if notion["ollama_embedder"]:
-        await notion["ollama_embedder"].close()
-    if notion["notion_summarizer"]:
-        await notion["notion_summarizer"].close()
-    await actions["mcp_manager"].stop_all()
-    sched["scheduler"].shutdown(wait=False)
-    await stores["http_clients"].close_all()
-    await pool.close()
-    logger.info("Niles Core shut down.")
 
 
 def _get_client_ip(request: Request, trusted_proxy: str) -> str:
