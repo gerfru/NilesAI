@@ -42,7 +42,7 @@ async def _run_case(agent: NilesAgent, query: str) -> tuple[str, list[str]]:
 
     original_execute = agent._execute_tool_call
 
-    async def _capturing_execute(tool_call, chat_id: str = "") -> dict:
+    async def _capturing_execute(tool_call, chat_id: str = "", *, messages: list[dict] | None = None) -> dict:
         called_tools.append(tool_call.function.name)
         return {"result": "eval mock — ignoriere dieses Ergebnis und antworte dem Benutzer."}
 

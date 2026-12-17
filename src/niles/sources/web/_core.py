@@ -338,17 +338,11 @@ async def _workspace_context(
 
 
 async def _resolve_active_chat(chat_store: "ChatStore", user: dict, chat_param: str | None) -> str:
-    """Resolve the active web chat for a user to a conversations.chat_id.
-
-    Honors an explicit ``chat`` param only if it belongs to the user (ownership
-    guard); otherwise falls back to the most recently active chat, or lazily
-    creates one for brand-new users.
-    """
+    """Only an omitted target may fall back to the most recent chat."""
     uid = user["uid"]
     if chat_param:
         chat = await chat_store.get(uid, chat_param)
-        if chat:
-            return chat["chat_id"]
+        return chat["chat_id"] if chat else ""
     chats = await chat_store.list_for_user(uid)
     if chats:
         return chats[0]["chat_id"]

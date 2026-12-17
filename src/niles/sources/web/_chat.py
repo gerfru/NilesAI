@@ -5,22 +5,26 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import structlog
 from fastapi import Form, Query, Request, Response
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 
+from ...chat_store import ProjectUnavailable
 from ...metrics import ACTIVE_SSE
 from ..triggers import is_niles_trigger, strip_trigger
 from ._core import (
     _CHAT_PAGE_SIZE,
     _ensure_csrf_cookie,
     _get_session_user,
+    _mutation_response,
     _require_auth_and_csrf,
     _require_auth_page,
     _resolve_active_chat,
     _resolve_channel,
+    _workspace_action,
+    _workspace_context,
     router,
     templates,
 )
@@ -83,8 +87,8 @@ async def _fetch_wa_history(
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
-    channel: str = Query(default="web"),
-    chat: str = Query(default=""),
+    channel: str = "web",
+    chat: str = "",
 ) -> Response:
     """Chat page with channel selection and per-user conversation history."""
     user, error = await _require_auth_page(request)
@@ -93,7 +97,6 @@ async def chat_page(
     assert user is not None
 
     wa_store = getattr(request.app.state, "wa_store", None)
-    chat_store = request.app.state.chat_store
 
     # Fetch session once, reuse for channel resolution and tab visibility
     wa_session = None
@@ -102,13 +105,22 @@ async def chat_page(
 
     settings = request.app.state.settings
     signal_phone = settings.signal_phone_number if settings.signal_api_url else ""
-    chat_id, readonly = await _resolve_channel(
-        user, channel, wa_store, wa_session, signal_phone=signal_phone, chat_store=chat_store, chat_param=chat
+    chat_id, readonly = await _resolve_channel(user, channel, wa_store, wa_session, signal_phone=signal_phone)
+    context = await _workspace_context(
+        request,
+        user,
+        active_chat="" if readonly else chat,
+        channel=channel if readonly else "web",
+        readonly=readonly,
+        select_default=True,
     )
-
-    # Sidebar: the user's web chats, with the active one highlighted.
-    chats = await chat_store.list_for_user(user["uid"])
-    active_chat = chat_id if channel == "web" else ""
+    if not readonly:
+        if context["current_chat"] is None:
+            return HTMLResponse(
+                '<html lang="de"><main><h1>Chat nicht gefunden.</h1><a href="/ui/chat">Zu den Chats</a></main></html>',
+                404,
+            )
+        chat_id = context["active_chat"]
 
     # WhatsApp: fetch from Evolution API (source of truth for WA messages)
     if channel == "whatsapp" and wa_session and wa_session.get("phone_number"):
@@ -124,12 +136,6 @@ async def chat_page(
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE)
         has_more = len(messages) == _CHAT_PAGE_SIZE
 
-    # Determine available channels. WhatsApp runs in the background but its
-    # read-only self-chat log is intentionally not surfaced as a web tab.
-    available_channels = [("web", "Web-Chat")]
-    if signal_phone:
-        available_channels.append(("signal", "Signal"))
-
     response = templates.TemplateResponse(
         request,
         "chat.html",
@@ -138,15 +144,7 @@ async def chat_page(
             "has_more": has_more,
             "next_offset": _CHAT_PAGE_SIZE,
             "active_page": "chat",
-            "user": user,
-            "channel": channel if not readonly or channel in ("whatsapp", "signal") else "web",
-            "readonly": readonly,
-            "chats": chats,
-            "active_chat": active_chat,
-            "available_channels": available_channels,
-            "vikunja_url": settings.vikunja_public_url or "",
-            "feature_search": settings.feature_search,
-            "feature_notion": settings.feature_notion and bool(getattr(request.app.state, "notion_retriever", None)),
+            **context,
         },
     )
     _ensure_csrf_cookie(request, response)
@@ -156,9 +154,9 @@ async def chat_page(
 @router.get("/api/chat/history", response_class=HTMLResponse)
 async def chat_history(
     request: Request,
-    offset: int = Query(default=0, ge=0),
-    channel: str = Query(default="web"),
-    chat: str = Query(default=""),
+    offset: Annotated[int, Query(ge=0)] = 0,
+    channel: str = "web",
+    chat: str = "",
 ) -> Response:
     """Load older chat messages (pagination), channel-aware."""
     user = _get_session_user(request)
@@ -183,7 +181,13 @@ async def chat_history(
             messages, has_more = [], False
     else:
         chat_store = request.app.state.chat_store
-        chat_id, _readonly = await _resolve_channel(user, channel, wa_store, chat_store=chat_store, chat_param=chat)
+        settings = request.app.state.settings
+        phone = settings.signal_phone_number if settings.signal_api_url else ""
+        chat_id, _readonly = await _resolve_channel(
+            user, channel, wa_store, signal_phone=phone, chat_store=chat_store, chat_param=chat
+        )
+        if not chat_id:
+            return PlainTextResponse("Chat nicht gefunden.", 404)
         history = request.app.state.history
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE, offset=offset)
         has_more = len(messages) == _CHAT_PAGE_SIZE
@@ -201,12 +205,50 @@ async def chat_history(
     )
 
 
+async def _prepare_send(
+    request: Request, user: dict, message: str, chat: str, expected: str, project: str = ""
+) -> tuple[str, str] | Response:
+    if not message.strip() or len(message) > 2000:
+        return PlainTextResponse("Bitte eine Nachricht mit maximal 2000 Zeichen eingeben.", 400)
+    form = await request.form()
+    if "project" in form and not project:
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
+    if "expected" in form and not expected:
+        return PlainTextResponse("Bitte die Projektzuordnung bestätigen.", 409)
+    if any(len(form.getlist(key)) > 1 for key in ("chat", "project", "expected")):
+        return PlainTextResponse("Bitte nur ein Ziel auswählen.", 400)
+    if (chat and project) or (expected and not chat) or (_workspace_action(request) and not (project or expected)):
+        return PlainTextResponse("Bitte ein eindeutiges Ziel auswählen.", 400)
+
+    store = request.app.state.chat_store
+    uid = user["uid"]
+    if project:
+        try:
+            chat = await store.create(uid, project_id=project)
+        except ProjectUnavailable:
+            return PlainTextResponse("Projekt nicht gefunden.", 404)
+        expected = project
+    elif not chat:
+        chat = await _resolve_active_chat(store, user, None)
+    context = await store.send_context(uid, chat)
+    headers = {"X-Chat-ID": chat} if project else {}
+    if context is None:
+        return PlainTextResponse("Chat oder Projekt nicht gefunden.", 404, headers=headers)
+    assigned, instructions = context
+    if expected and expected != (assigned or "none"):
+        return PlainTextResponse("Projektzuordnung geändert. Bitte Ziel erneut wählen.", 409, headers=headers)
+    await store.maybe_set_title(uid, chat, message)
+    return chat, instructions
+
+
 @router.post("/api/chat", response_class=HTMLResponse)
 async def chat_send(
     request: Request,
-    message: str = Form(...),
-    web_search: bool = Form(default=True),
-    chat: str = Form(default=""),
+    message: Annotated[str, Form()] = "",
+    web_search: Annotated[bool, Form()] = True,
+    chat: Annotated[str, Form()] = "",
+    expected: Annotated[str, Form()] = "",
+    project: Annotated[str, Form()] = "",
 ) -> Response:
     """Process a chat message, return HTML fragment with user + assistant bubbles."""
     user, error = await _require_auth_and_csrf(request)
@@ -214,13 +256,13 @@ async def chat_send(
         return error
     assert user is not None
 
-    if len(message) > 2000:
-        return Response(status_code=400, content="Nachricht zu lang (max. 2000 Zeichen).")
-
+    if project:
+        return PlainTextResponse("Neue Projektchats bitte im Projekt starten.", 400)
+    prepared = await _prepare_send(request, user, message, chat, expected)
+    if isinstance(prepared, Response):
+        return prepared
+    chat_id, project_instructions = prepared
     chat_store = request.app.state.chat_store
-    chat_id = await _resolve_active_chat(chat_store, user, chat)
-    await chat_store.maybe_set_title(user["uid"], chat_id, message)
-    project_instructions = await request.app.state.project_store.instructions_for_chat(chat_id)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     # ISO timestamp for client-side local-time formatting
@@ -304,10 +346,12 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
 @router.post("/api/chat/stream")
 async def chat_stream(
     request: Request,
-    message: str = Form(...),
-    web_search: bool = Form(default=True),
-    notion_search: bool = Form(default=False),
-    chat: str = Form(default=""),
+    message: Annotated[str, Form()] = "",
+    web_search: Annotated[bool, Form()] = True,
+    notion_search: Annotated[bool, Form()] = False,
+    chat: Annotated[str, Form()] = "",
+    expected: Annotated[str, Form()] = "",
+    project: Annotated[str, Form()] = "",
 ) -> Response:
     """Process a chat message via SSE streaming.
 
@@ -320,31 +364,23 @@ async def chat_stream(
         return error
     assert user is not None
 
-    if len(message) > 2000:
-        return Response(status_code=400, content="Nachricht zu lang (max. 2000 Zeichen).")
+    prepared = await _prepare_send(request, user, message, chat, expected, project)
+    if isinstance(prepared, Response):
+        return prepared
+    chat_id, project_instructions = prepared
 
     # Server-side guard: ignore client flags when features are globally disabled.
     settings = request.app.state.settings
     if not settings.feature_notion:
         notion_search = False
 
-    # Notion context injection (deterministic, bypasses LLM tool selection).
-    enriched_message = message
-    if notion_search:
-        retriever = getattr(request.app.state, "notion_retriever", None)
-        if retriever:
-            enriched_message = await _enrich_with_notion_context(message, retriever)
-
     chat_store = request.app.state.chat_store
-    chat_id = await _resolve_active_chat(chat_store, user, chat)
-    await chat_store.maybe_set_title(user["uid"], chat_id, message)
-    project_instructions = await request.app.state.project_store.instructions_for_chat(chat_id)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     event = {
         "type": "web",
         "from": chat_id,
-        "content": enriched_message,
+        "content": message,
         "metadata": {
             "web_search": settings.feature_search and web_search,
             "notion_search": notion_search,
@@ -355,15 +391,30 @@ async def chat_stream(
 
     async def event_generator() -> AsyncGenerator[str, None]:
         shutdown_event = getattr(request.app.state, "shutdown_event", None)
+        interrupted = 'data: {"type":"error"}\n\n' if project else 'data: {"type":"done","saved":false}\n\n'
         ACTIVE_SSE.inc()
         try:
+            retriever = getattr(request.app.state, "notion_retriever", None)
+            if notion_search and retriever:
+                event["content"] = await _enrich_with_notion_context(message, retriever)
             async for item in agent.process_event_stream(event):
                 # Best-effort drain: checked between LLM responses.
                 # During active inference (10-30s with local models) the
                 # connection stays open until the current chunk completes.
                 if shutdown_event and shutdown_event.is_set():
-                    yield f"data: {json.dumps({'type': 'done'})}\n\n"
+                    yield interrupted
                     return
+                if project and item["type"] == "done":
+                    # The agent also emits done on model failures without persisting a turn.
+                    recent = await request.app.state.history.get_recent(chat_id, limit=2)
+                    if (
+                        len(recent) != 2
+                        or recent[0]["role"] != "user"
+                        or recent[0]["content"] != message
+                        or recent[1]["role"] != "assistant"
+                    ):
+                        yield interrupted
+                        return
                 data = json.dumps(item, ensure_ascii=False)
                 yield f"data: {data}\n\n"
             await chat_store.touch(chat_id)
@@ -371,14 +422,14 @@ async def chat_stream(
             logger.exception("Agent streaming error")
             err = json.dumps({"type": "chunk", "text": "Entschuldigung, ein Fehler ist aufgetreten."})
             yield f"data: {err}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            yield interrupted
         finally:
             ACTIVE_SSE.dec()
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache", "X-Chat-ID": chat_id},
     )
 
 
@@ -390,13 +441,13 @@ async def chat_clear(request: Request, chat: str = Form(...)) -> Response:
         return error
     assert user is not None
 
-    chat_store = request.app.state.chat_store
-    await chat_store.archive(user["uid"], chat)
-    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat"})
+    if not await request.app.state.chat_store.archive(user["uid"], chat):
+        return PlainTextResponse("Chat nicht gefunden.", 404)
+    return _mutation_response(request, "/ui/chat")
 
 
 @router.post("/api/chats", response_class=HTMLResponse)
-async def chat_create(request: Request, project: str = Form(default="")) -> Response:
+async def chat_create(request: Request, project: Annotated[str, Form()] = "") -> Response:
     """Create a new empty chat (optionally inside a project) and switch to it."""
     user, error = await _require_auth_and_csrf(request)
     if error:
@@ -404,44 +455,48 @@ async def chat_create(request: Request, project: str = Form(default="")) -> Resp
     assert user is not None
 
     chat_store = request.app.state.chat_store
-    # Only honor project assignment when the project belongs to the user.
-    project_id = None
-    if project:
-        owned = await request.app.state.project_store.get(user["uid"], project)
-        project_id = owned["id"] if owned else None
-    chat_id = await chat_store.create(user["uid"], project_id=project_id)
+    form = await request.form()
+    if "project" in form and (not project or len(form.getlist("project")) != 1):
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
+    try:
+        chat_id = await chat_store.create(user["uid"], project_id=project or None)
+    except ProjectUnavailable:
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
     return HTMLResponse("", headers={"HX-Redirect": f"/ui/chat?chat={chat_id}"})
 
 
 @router.post("/api/chats/{chat_id}/move", response_class=HTMLResponse)
-async def chat_move(request: Request, chat_id: str, project: str = Form(default="")) -> Response:
+async def chat_move(
+    request: Request, chat_id: str, project: Annotated[str, Form()] = "", expected: Annotated[str, Form()] = ""
+) -> Response:
     """Move a chat into a project (or out, when project is empty)."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    project_id = None
+    if _workspace_action(request):
+        form = await request.form()
+        if not expected or len(form.getlist("project")) != 1 or len(form.getlist("expected")) != 1:
+            return PlainTextResponse("Bitte Ausgangs- und Zielprojekt angeben.", 400)
+    store = request.app.state.chat_store
+    current = await store.get(user["uid"], chat_id)
+    if current is None:
+        return PlainTextResponse("Chat nicht gefunden.", 404)
+    previous = current["project_id"] or "none"
+    if expected and expected != previous:
+        return PlainTextResponse("Projektzuordnung wurde bereits geändert.", 409)
     if project:
         owned = await request.app.state.project_store.get(user["uid"], project)
         if owned is None:
-            return Response(status_code=404, content="Projekt nicht gefunden.")
-        project_id = owned["id"]
-    await request.app.state.chat_store.set_project(user["uid"], chat_id, project_id)
-    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat?chat=" + chat_id})
-
-
-def _render_chat_list(request: Request, user: dict, chats: list, active_chat: str) -> Response:
-    """Render the sidebar chat-list fragment."""
-    return templates.TemplateResponse(
-        request,
-        "fragments/chat_list.html",
-        {"chats": chats, "active_chat": active_chat, "user": user},
-    )
+            return PlainTextResponse("Projekt nicht gefunden.", 404)
+    if not await store.set_project(user["uid"], chat_id, project or None, expected=previous):
+        return PlainTextResponse("Chat oder Projekt wurde bereits geändert.", 409)
+    return _mutation_response(request, "/ui/chat?chat=" + chat_id)
 
 
 @router.patch("/api/chats/{chat_id}", response_class=HTMLResponse)
-async def chat_rename(request: Request, chat_id: str, title: str = Form(...)) -> Response:
+async def chat_rename(request: Request, chat_id: str, title: Annotated[str, Form()] = "") -> Response:
     """Rename a chat; returns the refreshed sidebar list."""
     user, error = await _require_auth_and_csrf(request)
     if error:
@@ -449,19 +504,17 @@ async def chat_rename(request: Request, chat_id: str, title: str = Form(...)) ->
     assert user is not None
 
     chat_store = request.app.state.chat_store
-    await chat_store.rename(user["uid"], chat_id, title)
-    chats = await chat_store.list_for_user(user["uid"])
-    return _render_chat_list(request, user, chats, chat_id)
+    if not title.strip() or len(title) > 60:
+        return PlainTextResponse("Bitte einen Titel mit maximal 60 Zeichen eingeben.", 400)
+    if not await chat_store.rename(user["uid"], chat_id, title):
+        return PlainTextResponse("Chat nicht gefunden.", 404)
+    if _workspace_action(request):
+        return Response(status_code=204)
+    context = await _workspace_context(request, user, active_chat=chat_id)
+    return templates.TemplateResponse(request, "fragments/chat_list.html", context)
 
 
 @router.post("/api/chats/{chat_id}/archive", response_class=HTMLResponse)
 async def chat_archive(request: Request, chat_id: str) -> Response:
     """Archive a chat (soft-delete) from the sidebar, then reload."""
-    user, error = await _require_auth_and_csrf(request)
-    if error:
-        return error
-    assert user is not None
-
-    chat_store = request.app.state.chat_store
-    await chat_store.archive(user["uid"], chat_id)
-    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat"})
+    return await chat_clear(request, chat_id)
