@@ -6,7 +6,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cache, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -118,22 +118,17 @@ if TYPE_CHECKING:
 
 @dataclass
 class StartupContext:
-    """Holds all objects created during startup for app.state wiring."""
+    """Dependencies shared by HTTP handlers, middleware and the Signal listener."""
 
     settings: Settings
     pool: asyncpg.Pool
 
     # Stores
-    memory: MemoryStore
     history: ConversationHistory
     chat_store: ChatStore
     project_store: ProjectStore
     user_store: UserStore
     wa_store: WhatsAppSessionStore
-    vikunja_store: VikunjaCredentialStore
-    contact_store: ContactStore
-    event_store: EventStore
-    settings_store: SettingsStore
     notion_setup: NotionSetupAction
     settings_action: SettingsAction
     agent: NilesAgent
@@ -150,7 +145,6 @@ class StartupContext:
     # Managers
     caldav_sync: CalDAVSync | None = None
     calendar_manager: CalendarSourceManager | None = None
-    mcp_manager: MCPManager | None = None
 
     # Actions
     wa_setup_action: WhatsAppSetupAction | None = None
@@ -158,15 +152,6 @@ class StartupContext:
     vikunja_provisioner: "VikunjaProvisioner | None" = None
     signal_action: SignalAction | None = None
     signal_setup_action: SignalSetupAction | None = None
-    calendar_action: CalendarAction | None = None
-
-    # Scheduler & tasks
-    jobs: BackgroundJobs = field(default_factory=BackgroundJobs)
-    scheduler: object | None = None
-    encryptor: FieldEncryptor | None = None
-
-    # DB overrides snapshot
-    overrides: dict = field(default_factory=dict)
 
 
 @cache
@@ -524,7 +509,6 @@ async def setup_mcp_and_actions(
     )
 
     return {
-        "mcp_manager": mcp_manager,
         "contacts_action": contacts,
         "vikunja_setup_action": vikunja_setup,
         "whatsapp_action": whatsapp_action,

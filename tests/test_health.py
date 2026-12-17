@@ -31,23 +31,41 @@ def _versions():
 
 
 def test_signal_listener_only_starts_when_activated_on_restart(monkeypatch):
+    monkeypatch.setenv("SIGNAL_API_URL", "http://signal.test")
     monkeypatch.setenv("SIGNAL_PHONE_NUMBER", "+43123")
     pool = _make_mock_pool()
     stored = [{"key": "signal_disabled", "value": '"true"'}]
     pool.fetch.side_effect = lambda sql, *args: (
         _versions() if "alembic_version" in sql else stored if "settings_overrides" in sql else []
     )
+
+    async def listen(ctx, shutdown):
+        await shutdown.wait()
+        assert not ctx.http_clients.general.is_closed
+
     with (
         patch("niles.startup.asyncpg.create_pool", AsyncMock(return_value=pool)),
-        patch("niles.main.signal_listener", new_callable=AsyncMock) as listener,
+        patch("niles.main.signal_listener", side_effect=listen) as listener,
+        patch("niles.startup.MCPManager.start_all", new_callable=AsyncMock),
     ):
         with TestClient(app):
-            assert not app.state.ctx.settings.signal_phone_number
+            first = app.state.ctx
+            assert not first.settings.signal_phone_number
             listener.assert_not_called()
+        assert first.http_clients.general.is_closed
+        pool.close.assert_awaited_once()
         stored[:] = [{"key": "signal_phone_number", "value": '"+43456"'}]
         with TestClient(app):
-            assert app.state.ctx.settings.signal_phone_number == "+43456"
-        listener.assert_awaited_once()
+            second = app.state.ctx
+            assert second.settings.signal_phone_number == "+43456"
+            task = second.signal_setup_action.listener
+            assert not task.done()
+            assert second.notion_setup.scheduler.running
+        listener.assert_awaited_once_with(second, second.shutdown_event)
+        assert task.done() and task.result() is None
+        assert not second.notion_setup.scheduler.running
+        assert all(client.is_closed for client in vars(second.http_clients).values())
+        assert pool.close.await_count == 2
 
 
 async def test_background_jobs_finish_cleanup_and_reject_late_starts():

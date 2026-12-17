@@ -128,6 +128,13 @@ def test_web_dependencies(modules):
     assert not direct, f"Use Depends providers instead of app.state: {direct}"
 
 
+def test_startup_does_not_mirror_services_on_app_state(modules):
+    _, tree = modules["niles.main"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "app.state":
+            assert node.attr == "ctx", f"Use StartupContext instead of app.state.{node.attr}"
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
