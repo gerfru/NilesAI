@@ -3,6 +3,9 @@
     {% for chat in chats %}
     {% include "fragments/chat_item.html" %}
     {% else %}
-    <li class="px-2 py-2 text-sm text-zinc-400 dark:text-zinc-500 italic">Noch keine Chats.</li>
+    <li class="px-3 py-6 text-center">
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">Noch keine Chats</p>
+        <p class="mt-1 text-xs text-zinc-400 dark:text-zinc-500">Starte oben einen neuen Chat.</p>
+    </li>
     {% endfor %}
 </ul>

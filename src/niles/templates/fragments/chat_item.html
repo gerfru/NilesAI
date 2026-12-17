@@ -1,30 +1,82 @@
 {# Single chat entry in the sidebar. Expects `chat` (ChatInfo) + `active_chat`. #}
-<li class="group flex items-center gap-1 rounded-lg px-1
-           {% if chat.chat_id == active_chat %}bg-zinc-100 dark:bg-zinc-800{% else %}hover:bg-zinc-50 dark:hover:bg-zinc-800/50{% endif %}">
-    <a href="/ui/chat?chat={{ chat.chat_id }}"
-       class="flex-1 truncate py-2 px-2 text-sm no-underline
-              {% if chat.chat_id == active_chat %}text-zinc-900 dark:text-zinc-100 font-medium{% else %}text-zinc-600 dark:text-zinc-300{% endif %}"
-       {% if chat.chat_id == active_chat %}aria-current="page"{% endif %}>
-        {{ chat.title }}
-    </a>
-    <button type="button"
-            aria-label="Chat umbenennen"
-            title="Umbenennen"
-            data-rename-chat="{{ chat.chat_id }}"
-            data-chat-title="{{ chat.title }}"
-            class="opacity-0 group-hover:opacity-100 focus:opacity-100 w-7 h-7 flex items-center justify-center rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 bg-transparent border-0 cursor-pointer shrink-0 transition-opacity duration-150">
-        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
-            <path d="M5.433 13.917l1.262-3.155A4 4 0 017.58 9.42l6.92-6.918a2.121 2.121 0 013 3l-6.92 6.918c-.383.383-.84.685-1.343.886l-3.154 1.262a.5.5 0 01-.65-.65z"/>
-        </svg>
-    </button>
-    <button type="button"
-            aria-label="Chat archivieren"
-            title="Archivieren"
-            hx-post="/ui/api/chats/{{ chat.chat_id }}/archive"
-            hx-confirm="Diesen Chat archivieren?"
-            class="opacity-0 group-hover:opacity-100 focus:opacity-100 w-7 h-7 flex items-center justify-center rounded-md text-zinc-400 hover:text-red-500 bg-transparent border-0 cursor-pointer shrink-0 transition-opacity duration-150">
-        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
-            <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4z" clip-rule="evenodd"/>
-        </svg>
-    </button>
+<li class="group relative rounded-lg
+           {% if chat.chat_id == active_chat %}bg-blue-50 dark:bg-blue-500/10{% else %}hover:bg-zinc-100 dark:hover:bg-zinc-800/60{% endif %}"
+    data-chat-item="{{ chat.chat_id }}">
+
+    {# --- Display row --- #}
+    <div class="flex items-center gap-1 pl-0.5 pr-1" data-chat-row>
+        <span aria-hidden="true"
+              class="my-1.5 w-0.5 self-stretch rounded-full {% if chat.chat_id == active_chat %}bg-blue-500 dark:bg-blue-400{% else %}bg-transparent{% endif %}"></span>
+        <a href="/ui/chat?chat={{ chat.chat_id }}"
+           data-chat-link
+           class="min-w-0 flex-1 truncate rounded-md px-1.5 py-2 text-sm no-underline
+                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500
+                  {% if chat.chat_id == active_chat %}font-medium text-blue-700 dark:text-blue-300{% else %}text-zinc-600 dark:text-zinc-300{% endif %}"
+           {% if chat.chat_id == active_chat %}aria-current="page"{% endif %}>
+            {{ chat.title }}
+        </a>
+        <button type="button"
+                aria-label="Chat »{{ chat.title }}« umbenennen"
+                title="Umbenennen"
+                data-rename-chat
+                class="w-7 h-7 flex items-center justify-center shrink-0 rounded-md bg-transparent border-0 cursor-pointer text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100
+                       opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100
+                       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-opacity duration-150">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
+                <path d="M5.433 13.917l1.262-3.155A4 4 0 017.58 9.42l6.92-6.918a2.121 2.121 0 013 3l-6.92 6.918c-.383.383-.84.685-1.343.886l-3.154 1.262a.5.5 0 01-.65-.65z"/>
+            </svg>
+        </button>
+        <button type="button"
+                aria-label="Chat »{{ chat.title }}« archivieren"
+                title="Archivieren"
+                data-archive-chat
+                class="w-7 h-7 flex items-center justify-center shrink-0 rounded-md bg-transparent border-0 cursor-pointer text-zinc-400 hover:text-red-500
+                       opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100
+                       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 transition-opacity duration-150">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
+                <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4z" clip-rule="evenodd"/>
+            </svg>
+        </button>
+    </div>
+
+    {# --- Inline rename (hidden until activated) --- #}
+    <form class="hidden items-center gap-1 px-1 py-1"
+          data-chat-rename
+          hx-patch="/ui/api/chats/{{ chat.chat_id }}"
+          hx-target="#chat-list"
+          hx-swap="outerHTML">
+        <label class="sr-only" for="rename-{{ chat.chat_id }}">Neuer Chat-Name</label>
+        <input id="rename-{{ chat.chat_id }}" name="title" value="{{ chat.title }}"
+               type="text" required maxlength="120" autocomplete="off"
+               data-rename-input
+               class="min-w-0 flex-1 rounded-md border border-blue-500 bg-white dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 outline-none focus:ring-2 focus:ring-blue-500">
+        <button type="submit" aria-label="Umbenennen speichern" title="Speichern"
+                class="w-7 h-7 flex items-center justify-center shrink-0 rounded-md bg-transparent border-0 cursor-pointer text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
+                <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd"/>
+            </svg>
+        </button>
+        <button type="button" aria-label="Umbenennen abbrechen" title="Abbrechen"
+                data-rename-cancel
+                class="w-7 h-7 flex items-center justify-center shrink-0 rounded-md bg-transparent border-0 cursor-pointer text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
+                <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
+            </svg>
+        </button>
+    </form>
+
+    {# --- Inline archive confirmation (hidden until activated) --- #}
+    <div class="hidden items-center gap-2 px-2 py-2" data-chat-confirm>
+        <span class="min-w-0 flex-1 truncate text-sm text-zinc-600 dark:text-zinc-300">Archivieren?</span>
+        <button type="button"
+                aria-label="Chat »{{ chat.title }}« archivieren bestätigen"
+                hx-post="/ui/api/chats/{{ chat.chat_id }}/archive"
+                class="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 transition-colors duration-150">
+            Archivieren
+        </button>
+        <button type="button" aria-label="Abbrechen" data-archive-cancel
+                class="shrink-0 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700 bg-transparent border-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 transition-colors duration-150">
+            Abbrechen
+        </button>
+    </div>
 </li>
