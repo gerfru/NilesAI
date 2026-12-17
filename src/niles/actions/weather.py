@@ -38,22 +38,17 @@ class WeatherAction:
             float(lon.strip())
         except ValueError:
             raise ValueError("Ungültige Koordinaten.")
-        await self.settings_store.set("weather_latitude", lat.strip())
-        await self.settings_store.set("weather_longitude", lon.strip())
-        await self.settings_store.set("weather_location_name", name.strip())
-        return apply_overrides(
-            current_settings,
-            {
-                "weather_latitude": lat.strip(),
-                "weather_longitude": lon.strip(),
-                "weather_location_name": name.strip(),
-            },
-        )
+        values = {
+            "weather_latitude": lat.strip(),
+            "weather_longitude": lon.strip(),
+            "weather_location_name": name.strip(),
+        }
+        await self.settings_store.set_many(values)
+        return apply_overrides(current_settings, values)
 
     async def remove_location(self, current_settings: Settings) -> Settings:
         """Remove weather location, return updated settings."""
-        for key in ("weather_latitude", "weather_longitude", "weather_location_name"):
-            await self.settings_store.delete(key)
+        await self.settings_store.delete_many(["weather_latitude", "weather_longitude", "weather_location_name"])
         return apply_overrides(
             current_settings,
             {

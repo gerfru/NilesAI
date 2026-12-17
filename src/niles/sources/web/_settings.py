@@ -8,6 +8,7 @@ from fastapi import Form, Query, Request, Response
 from fastapi.responses import HTMLResponse
 
 
+from ...actions.settings import RESTART_SETTINGS
 from ._core import (
     _USER_EDITABLE_SETTINGS,
     _ensure_csrf_cookie,
@@ -32,6 +33,11 @@ async def settings_page(request: Request, error: str = Query(default="")) -> Res
     assert user is not None
 
     safe = _safe_settings_dict(request.app.state.settings)
+    pending = {}
+    if user.get("is_admin"):
+        pending = await request.app.state.settings_action.pending_changes(request.app.state.settings)
+        if "feature_search" in pending:
+            safe["feature_search"] = pending["feature_search"]
 
     response = templates.TemplateResponse(
         request,
@@ -41,6 +47,7 @@ async def settings_page(request: Request, error: str = Query(default="")) -> Res
             **safe.get("weather", {}),
             "active_page": "settings",
             "user": user,
+            "restart_required": bool(pending),
             "signal_api_url": bool(request.app.state.settings.signal_api_url),
             "vikunja_url": request.app.state.settings.vikunja_public_url or "",
         },
@@ -109,11 +116,17 @@ async def update_setting(request: Request, key: str, value: str = Form(...)) -> 
 
     try:
         new_settings = await settings_action.update(key, value, settings)
-        request.app.state.settings = new_settings
-        # Keep CalDAV sync config in sync so allowed_collections() reads fresh data
-        caldav = getattr(request.app.state, "caldav", None)
-        if caldav:
-            caldav.config = new_settings
+        if key in RESTART_SETTINGS:
+            pending = await settings_action.pending_changes(settings)
+            return templates.TemplateResponse(
+                request,
+                "fragments/toast.html",
+                {
+                    "message": "Gespeichert – Neustart erforderlich" if pending else "Gespeichert",
+                    "toast_type": "success",
+                    "restart_required": bool(pending),
+                },
+            )
         # Hot-reload LLM settings on the running agent (lock-protected)
         agent = request.app.state.agent
         if agent is not None:
@@ -123,6 +136,8 @@ async def update_setting(request: Request, key: str, value: str = Form(...)) -> 
                 await agent.update_llm(base_url=new_settings.llm_base_url)
             elif key == "llm_thinking":
                 await agent.update_llm(thinking=new_settings.llm_thinking)
+        # Keep the instance shared by the startup context, agent and actions.
+        setattr(settings, key, getattr(new_settings, key))
     except ValueError as e:
         return templates.TemplateResponse(
             request,

@@ -185,6 +185,17 @@ class TestSettingsStoreEncryption:
         assert stored_value.startswith("v1:")
         assert enc.decrypt(stored_value) == "ntn_secret_abc123"
 
+    async def test_invalid_batch_writes_nothing(self, store, conn):
+        with pytest.raises(ValueError):
+            await store.set_many({"feature_notion": True, "notion_token": "x" * 4097})
+        conn.execute.assert_not_awaited()
+
+    async def test_batch_failure_propagates_to_transaction(self, store, conn):
+        conn.execute.side_effect = [None, OSError("write failed")]
+        with pytest.raises(OSError):
+            await store.set_many({"feature_notion": True, "notion_token": "value"})
+        assert conn.transaction.return_value.__aexit__.await_args.args[0] is OSError
+
     async def test_set_does_not_encrypt_nonsensitive_key(self, store, conn):
         await store.set("llm_model", "gpt-4o")
         args = conn.execute.call_args[0]
