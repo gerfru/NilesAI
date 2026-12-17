@@ -45,6 +45,7 @@ class TestEditableWhitelist:
             "notion_chunk_overlap",
             "notion_similarity_threshold",
             "feature_notion",
+            "notion_cleanup_pending",
         }
         assert EDITABLE_SETTINGS == expected
 

@@ -379,6 +379,9 @@ before connecting a different one; disconnecting clears the local Notion index.
 Initial, scheduled and manual syncs share a single job slot with re-embedding.
 Overlapping runs are skipped, not queued. Disconnect cancels and awaits the
 current job before closing clients and clearing the index.
+If cleanup fails, Notion remains disabled even after restart. Retry disconnect
+in Settings before linking another workspace. The cleanup marker is removed
+in the same transaction as the indexed data.
 
 **Change detection:** MD5 hash of page content. Each synced page gets a `content_md5` in the `notion_pages` table. On re-sync, the hash is compared -- unchanged pages skip re-embedding.
 

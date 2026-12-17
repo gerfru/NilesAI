@@ -66,6 +66,7 @@ def _make_request(
     request.cookies = cookies or {}
     request.headers = headers or {}
     request.app.state.settings = settings or _make_settings()
+    request.app.state.ctx.notion_connection_lock = asyncio.Lock()
     request.app.state.pool = pool or AsyncMock()
     request.app.state.settings_store = settings_store or AsyncMock()
     if settings_store is None:
@@ -174,6 +175,7 @@ class TestNotionConnect:
         pool.fetchrow.return_value = {"cnt": 5, "last_sync": None}
         pool.fetch.return_value = []  # no embeddings yet
         settings_store = AsyncMock()
+        settings_store.get_all.return_value = {}
         agent = MagicMock()
         agent._ctx = MagicMock()
         scheduler = MagicMock()
@@ -288,7 +290,7 @@ class TestNotionDisconnect:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
             await notion_disconnect(request)
 
-        settings_store.set_many.assert_awaited_once_with({"notion_token": "", "feature_notion": False})
+        settings_store.disable_notion.assert_awaited_once()
         assert not request.app.state.settings.feature_notion
 
         # Should remove scheduler job
@@ -302,6 +304,22 @@ class TestNotionDisconnect:
         # Should set app.state to None
         assert request.app.state.ctx.notion_jobs is None
         assert request.app.state.notion_retriever is None
+
+    async def test_cleanup_failure_blocks_reconnect_across_restart_until_retry(self):
+        request = _make_request(cookies=_auth_cookies(), headers=_csrf_headers(), agent=MagicMock())
+        request.app.state.notion_store.clear_all.side_effect = RuntimeError("private detail")
+        response = await notion_disconnect(request)
+        assert "erneut versuchen" in response.body.decode()
+        assert "private detail" not in response.body.decode()
+
+        restarted = _make_request(cookies=_auth_cookies(), headers=_csrf_headers(), agent=MagicMock())
+        restarted.app.state.settings_store.get_all.return_value = {"notion_cleanup_pending": True}
+        response = await notion_connect(restarted, token="replacement")
+        assert "Bereinigung" in response.body.decode()
+        restarted.app.state.settings_store.enable_notion.assert_not_awaited()
+        response = await notion_disconnect(restarted)
+        restarted.app.state.notion_store.clear_all.assert_awaited_once()
+        assert "erneut versuchen" not in response.body.decode()
 
 
 # ---------- notion_sync_trigger ----------------------------------------------

@@ -55,6 +55,7 @@ EDITABLE_SETTINGS = {
     "weather_location_name",
     "feature_search",
     "feature_notion",
+    "notion_cleanup_pending",
     "notion_token",
     "notion_sync_interval",
     "notion_embedding_model",
@@ -185,6 +186,13 @@ class SettingsStore:
             await self.set_many({"notion_token": token, "feature_notion": True})
         except (asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
             raise RuntimeError("Could not save Notion settings") from exc
+
+    async def disable_notion(self) -> None:
+        """Override environment defaults and retain the cleanup obligation across restarts."""
+        try:
+            await self.set_many({"notion_token": "", "feature_notion": False, "notion_cleanup_pending": True})
+        except (asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
+            raise RuntimeError("Could not disable Notion") from exc
 
     async def set_many(self, values: dict[str, Any]) -> None:
         """Validate the whole change before persisting related overrides atomically."""

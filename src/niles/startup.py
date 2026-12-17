@@ -157,6 +157,7 @@ class StartupContext:
 
     # Notion RAG
     notion_jobs: NotionJobs | None = None
+    notion_connection_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     notion_retriever: object | None = None
 
     # Scheduler & tasks

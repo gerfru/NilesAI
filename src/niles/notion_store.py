@@ -26,8 +26,11 @@ class NotionStore:
 
     async def clear_all(self) -> None:
         """Remove all Notion pages and embeddings (disconnect cleanup)."""
-        async with self.pool.acquire() as conn:
-            async with conn.transaction():
+        try:
+            async with self.pool.acquire() as conn, conn.transaction():
                 await conn.execute("DELETE FROM notion_embeddings")
                 await conn.execute("DELETE FROM notion_pages")
+                await conn.execute("DELETE FROM settings_overrides WHERE key = 'notion_cleanup_pending'")
+        except (asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
+            raise RuntimeError("Could not clear Notion data") from exc
         logger.info("Notion data cleared")

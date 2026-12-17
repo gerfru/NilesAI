@@ -3,6 +3,7 @@
 import pytest
 
 from niles.memory.history import ConversationHistory
+from niles.notion_store import NotionStore
 from niles.settings_store import SettingsStore
 from niles.signal_store import SignalMessageStore
 from niles.vikunja_store import VikunjaCredentialStore
@@ -39,6 +40,28 @@ class TestConversationHistory:
 
 
 class TestSettingsStore:
+    async def test_notion_cleanup_marker_survives_failed_delete_until_retry(self, pool_in_tx, db_conn):
+        await db_conn.execute("INSERT INTO notion_pages (id) VALUES ('cleanup-test')")
+        await db_conn.execute(
+            "INSERT INTO notion_embeddings (page_id, chunk_index, chunk_text) VALUES ('cleanup-test', 0, 'test')"
+        )
+        await SettingsStore(pool_in_tx).disable_notion()
+        store = NotionStore(pool_in_tx)
+        async with db_conn.transaction():
+            await db_conn.execute("CREATE TABLE cleanup_guard (page_id TEXT REFERENCES notion_pages(id))")
+            await db_conn.execute("INSERT INTO cleanup_guard VALUES ('cleanup-test')")
+            with pytest.raises(RuntimeError, match="Could not clear"):
+                await store.clear_all()
+            assert await db_conn.fetchval("SELECT count(*) FROM notion_embeddings WHERE page_id = 'cleanup-test'") == 1
+            await db_conn.execute("DROP TABLE cleanup_guard")
+        saved = await SettingsStore(pool_in_tx).get_all()
+        assert saved["notion_cleanup_pending"] is True
+        assert saved["feature_notion"] is False
+        assert saved["notion_token"] == ""
+        await store.clear_all()
+        assert "notion_cleanup_pending" not in await SettingsStore(pool_in_tx).get_all()
+        assert not await db_conn.fetchval("SELECT count(*) FROM notion_pages WHERE id = 'cleanup-test'")
+
     async def test_set_and_get_all(self, pool_in_tx):
         store = SettingsStore(pool_in_tx)
         await store.set("timezone", "Europe/Berlin")
