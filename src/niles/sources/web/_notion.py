@@ -25,6 +25,7 @@ async def _notion_status_ctx(request: Request) -> dict[str, Any]:
     ctx: dict = {"connected": connected, "notion_error": None}
     if not connected:
         stored = await request.app.state.settings_store.get_all()
+        ctx["cleanup_pending"] = stored.get("notion_cleanup_pending") is True
         ctx["notion_pending"] = bool(stored.get("feature_notion") and stored.get("notion_token"))
         return ctx
 
@@ -89,9 +90,15 @@ async def notion_connect(
             {"connected": False, "notion_error": "Token darf nicht leer sein."},
         )
 
-    settings = request.app.state.settings
-    if settings.feature_notion and settings.notion_token:
-        ctx = await _notion_status_ctx(request)
+    async with request.app.state.ctx.notion_connection_lock:
+        return await _connect(request, token)
+
+
+async def _connect(request: Request, token: str) -> Response:
+    ctx = await _notion_status_ctx(request)
+    if ctx.get("cleanup_pending") or ctx.get("notion_pending"):
+        return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
+    if ctx["connected"]:
         ctx["notion_error"] = "Bitte zuerst die aktive Notion-Verbindung trennen."
         return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
 
@@ -139,9 +146,29 @@ async def notion_disconnect(request: Request) -> Response:
     if error:
         return error
 
-    settings_store = request.app.state.settings_store
+    async with request.app.state.ctx.notion_connection_lock:
+        try:
+            await request.app.state.settings_store.disable_notion()
+        except (RuntimeError, OSError) as exc:
+            logger.error("Notion deactivation failed: %s", type(exc).__name__)
+            return templates.TemplateResponse(
+                request,
+                "fragments/notion_status.html",
+                {"notion_error": "Deaktivierung fehlgeschlagen. Bitte erneut versuchen.", "disconnect_failed": True},
+            )
+        try:
+            await _stop_and_clear(request)
+        except (RuntimeError, OSError) as exc:
+            logger.error("Notion cleanup failed: %s", type(exc).__name__)
+            return templates.TemplateResponse(
+                request,
+                "fragments/notion_status.html",
+                {"cleanup_pending": True},
+            )
+    return templates.TemplateResponse(request, "fragments/notion_status.html", {"connected": False})
 
-    await settings_store.set_many({"notion_token": "", "feature_notion": False})
+
+async def _stop_and_clear(request: Request) -> None:
     state = request.app.state
     state.settings.feature_notion = False
     state.settings.notion_token = ""
@@ -158,12 +185,6 @@ async def notion_disconnect(request: Request) -> Response:
         await state.ctx.notion_jobs.close()
         state.ctx.notion_jobs = None
     await state.notion_store.clear_all()
-
-    return templates.TemplateResponse(
-        request,
-        "fragments/notion_status.html",
-        {"connected": False, "notion_error": None},
-    )
 
 
 async def _trigger(request: Request, *, reembed: bool) -> Response:
