@@ -20,15 +20,15 @@ leak (the same root cause as the W2 fail-closed isolation fix).
   it goes through a Store.
 - **Per-user scoping is enforced inside the Stores** and fails closed: a query without
   a resolved `user_id` returns nothing rather than spanning all tenants.
-- This is enforced **structurally** by an architecture fitness test
-  (`tests/test_architecture.py::test_actions_do_not_run_sql_directly`): any new
-  `actions/*.py` running raw queries fails CI. One tracked offender remains
-  (`actions/notion.py` → should move to a `NotionStore`), recorded as known debt.
+- `tests/test_architecture.py` checks Python ASTs recursively for query calls,
+  runtime driver imports, reverse dependencies and cycles. Type-only imports are
+  excluded. The tool registry deliberately imports its own handlers.
 
 ## Consequences
 
 - Clear, testable data-access boundary; query logic and scoping live in one place.
 - Tests inject fake Stores instead of mocking a database.
 - New offenders are caught automatically by the fitness test.
-- Migration is not 100 % complete: `actions/notion.py` still issues queries and is
-  whitelisted in the fitness test until it is moved to a Store.
+- The test records remaining query counts and driver imports by module. Shrink
+  these exceptions when moving queries into Stores. `memory/history.py` is a
+  persistence adapter; migrations, startup probes and CLI setup are infrastructure.
