@@ -14,6 +14,7 @@ from openai import AsyncOpenAI, OpenAIError
 
 from ..actions.calendar import CalendarAction
 from ..actions.contacts import ContactsAction
+from ..actions.notion import NotionRetriever
 from ..actions.signal import SignalAction
 from ..actions.whatsapp import WhatsAppAction
 from ..config import Settings
@@ -84,7 +85,7 @@ class NilesAgent:
         user_store: UserStore | None = None,
         http_client: httpx.AsyncClient | None = None,
     ):
-        self.notion_retriever: object | None = None
+        self.notion_retriever: NotionRetriever | None = None
         self._llm_lock = asyncio.Lock()
         self._OpenAI = AsyncOpenAI
         if config.langfuse_host and config.langfuse_public_key and config.langfuse_secret_key:
@@ -126,7 +127,7 @@ class NilesAgent:
             http_client=http_client,
         )
 
-    def set_notion_retriever(self, retriever: object | None) -> None:
+    def set_notion_retriever(self, retriever: NotionRetriever | None) -> None:
         self.notion_retriever = retriever
         self._ctx.notion_retriever = retriever
 

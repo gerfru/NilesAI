@@ -37,6 +37,7 @@ from niles.sources.web import (
 from niles.sources.web._auth import _login_attempts, _record_login_attempt
 from niles.sources.web._chat import _CHAT_PAGE_SIZE
 from niles.sources.web._core import _verify_csrf, _workspace_context
+from niles.sources.web._deps import get_notion_setup, get_settings_action, get_signal_action
 
 CSRF_TOKEN = "test-csrf-token"
 _TEST_NILES_KEY = "test-niles-key"
@@ -323,7 +324,7 @@ class TestWebAuth:
 
     async def test_settings_page_redirects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await settings_page(request)
+        response = await settings_page(request, request.app.state.settings, request.app.state.settings_action)
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/login"
 
@@ -401,8 +402,8 @@ async def workspace():
     state.chat_store.send_context.return_value = (_A, "Kurz antworten.")
     state.project_store = AsyncMock()
     state.project_store.create.return_value = _B
-    state.notion_retriever = AsyncMock()
     state.agent = AsyncMock()
+    state.agent.notion_retriever = AsyncMock()
     state.history = AsyncMock()
     async with AsyncClient(
         transport=ASGITransport(app=app),
@@ -474,7 +475,7 @@ class TestWorkspace:
         assert response.status_code == code
         state.chat_store.create.assert_not_awaited()
         state.chat_store.maybe_set_title.assert_not_awaited()
-        state.notion_retriever.search.assert_not_awaited()
+        state.agent.notion_retriever.search.assert_not_awaited()
         state.agent.process_event.assert_not_awaited()
         state.agent.process_event_stream.assert_not_called()
 
@@ -645,7 +646,39 @@ class TestChatEndpoints:
         history.get_recent.assert_called_once_with("web-user-1", limit=_CHAT_PAGE_SIZE)
 
 
+async def _update(request, key, value):
+    state = request.app.state
+    return await update_setting(request, state.settings, state.settings_action, state.agent, key, value)
+
+
 class TestSettingsEndpoints:
+    async def test_integration_routes_resolve_dependencies(self):
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = _make_settings()
+        app.state.user_store = AsyncMock()
+        app.state.user_store.get_by_id.return_value = _TEST_USER
+        app.state.ctx = MagicMock()
+        app.state.ctx.settings = app.state.settings
+        app.state.ctx.agent.notion_retriever = None
+        action = AsyncMock()
+        action.list_ollama_models.return_value = [{"name": "local-model", "selected": True}]
+        setup = MagicMock()
+        setup.settings = _make_settings(feature_notion=False)
+        setup.settings_store.get_all = AsyncMock(return_value={"notion_cleanup_pending": True})
+        app.dependency_overrides[get_settings_action] = lambda: action
+        app.dependency_overrides[get_notion_setup] = lambda: setup
+        app.dependency_overrides[get_signal_action] = lambda: None
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test/ui/api/", cookies=_auth_cookies()
+        ) as client:
+            assert "local-model" in (await client.get("settings/ollama_models")).text
+            assert "Bereinigung" in (await client.get("notion/status")).text
+            assert (await client.get("signal/qrcode")).status_code == 404
+            assert (await client.post("notion/search", data={"query": "test"})).status_code == 403
+            response = await client.post("notion/search", headers=_csrf_headers(), data={"query": "test"})
+            assert response.status_code == 404
+
     async def test_pending_search_survives_reload_and_live_change_until_reverted_or_restarted(self):
         active = _make_settings(feature_search=False, brave_search_api_key="test")
         stored = {}
@@ -656,16 +689,16 @@ class TestSettingsEndpoints:
         request = _make_request(
             cookies=_auth_cookies(), headers=_csrf_headers(), settings=active, settings_action=action
         )
-        response = await update_setting(request, key="feature_search", value="true")
+        response = await _update(request, key="feature_search", value="true")
         assert "Neustart erforderlich" in response.body.decode()
-        await update_setting(request, key="llm_model", value="new-model")
+        await _update(request, key="llm_model", value="new-model")
         assert not active.feature_search and active.llm_model == "new-model"
-        assert "Neustart erforderlich" in (await settings_page(request)).body.decode()
+        assert "Neustart erforderlich" in (await settings_page(request, active, action)).body.decode()
         restarted = apply_overrides(active, stored)
         assert restarted.feature_search
         assert not await action.pending_changes(restarted)
-        await update_setting(request, key="feature_search", value="false")
-        assert "Neustart erforderlich" not in (await settings_page(request)).body.decode()
+        await _update(request, key="feature_search", value="false")
+        assert "Neustart erforderlich" not in (await settings_page(request, active, action)).body.decode()
 
     async def test_update_feature_flag(self):
         settings = _make_settings()
@@ -679,7 +712,7 @@ class TestSettingsEndpoints:
             settings_action=settings_action,
         )
 
-        await update_setting(request, key="feature_whatsapp_send_others", value="false")
+        await _update(request, key="feature_whatsapp_send_others", value="false")
 
         settings_action.update.assert_called_once_with("feature_whatsapp_send_others", "false", settings)
         assert request.app.state.settings is settings
@@ -697,7 +730,7 @@ class TestSettingsEndpoints:
             settings_action=settings_action,
         )
 
-        await update_setting(request, key="llm_model", value="new-model")
+        await _update(request, key="llm_model", value="new-model")
 
         settings_action.update.assert_called_once_with("llm_model", "new-model", settings)
         assert request.app.state.settings is settings
@@ -715,7 +748,7 @@ class TestSettingsEndpoints:
             agent=agent,
         )
 
-        await update_setting(request, key="llm_model", value="llama3.1:8b")
+        await _update(request, key="llm_model", value="llama3.1:8b")
 
         agent.update_llm.assert_called_once_with(model="llama3.1:8b")
 
@@ -731,7 +764,7 @@ class TestSettingsEndpoints:
             agent=agent,
         )
 
-        await update_setting(request, key="llm_base_url", value="http://localhost:9999/v1")
+        await _update(request, key="llm_base_url", value="http://localhost:9999/v1")
 
         agent.update_llm.assert_called_once_with(base_url="http://localhost:9999/v1")
 
@@ -747,7 +780,7 @@ class TestSettingsEndpoints:
             agent=agent,
         )
 
-        await update_setting(request, key="llm_thinking", value="true")
+        await _update(request, key="llm_thinking", value="true")
 
         agent.update_llm.assert_called_once_with(thinking=True)
 
@@ -760,19 +793,19 @@ class TestSettingsEndpoints:
             settings_action=settings_action,
         )
 
-        response = await update_setting(request, key="postgres_password", value="hacked")
+        response = await _update(request, key="postgres_password", value="hacked")
 
         # Should return error toast, not crash
         assert response.status_code == 200  # toast fragment always returns 200
 
     async def test_update_rejects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await update_setting(request, key="llm_model", value="test")
+        response = await _update(request, key="llm_model", value="test")
         assert response.status_code == 401
 
     async def test_update_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await update_setting(request, key="llm_model", value="test")
+        response = await _update(request, key="llm_model", value="test")
         assert response.status_code == 403
 
     async def test_settings_page_masks_passwords(self):
@@ -782,7 +815,7 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request)
+        response = await settings_page(request, settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "secret123" not in body
@@ -796,7 +829,7 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request)
+        response = await settings_page(request, settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "(not set)" in body
@@ -825,7 +858,7 @@ class TestOllamaModelsEndpoint:
             settings_action=settings_action,
         )
 
-        response = await ollama_models(request)
+        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "llama3.1:8b" in body
@@ -845,7 +878,7 @@ class TestOllamaModelsEndpoint:
             settings_action=settings_action,
         )
 
-        response = await ollama_models(request)
+        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "llama3.1:8b" in body
@@ -853,7 +886,7 @@ class TestOllamaModelsEndpoint:
 
     async def test_rejects_unauthenticated(self):
         request = _make_request(cookies={})
-        response = await ollama_models(request)
+        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
         assert response.status_code == 303  # redirect to login
 
 

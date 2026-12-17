@@ -1,5 +1,6 @@
 """Tests for SignalSetupAction."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 
@@ -46,7 +47,8 @@ class TestGetStatus:
         sa = AsyncMock()
         action = _make_action(signal_action=sa)
 
-        ctx = await action.get_status(settings, signal_disabled=True)
+        action.disabled = True
+        ctx = await action.get_status(settings)
 
         assert ctx["signal_status"] == "disconnected"
         assert ctx["signal_phone"] == ""
@@ -116,6 +118,19 @@ class TestEnableLinking:
 
 
 class TestDisconnect:
+    async def test_stop_listener_and_disable_discovery_until_link(self):
+        settings = _make_settings(signal_phone_number="+43123")
+        action = _make_action()
+        task = asyncio.create_task(asyncio.Event().wait())
+        action.listener = task
+        await action.stop_and_disconnect(settings)
+        assert task.cancelled() and action.listener is None
+        assert not settings.signal_phone_number and not action.signal_action.phone
+        assert (await action.get_status(settings))["signal_status"] == "disconnected"
+        action.signal_action.get_accounts.assert_not_awaited()
+        await action.enable_linking()
+        assert not action.disabled
+
     async def test_unlinks_and_clears_db(self):
         sa = AsyncMock()
         store = AsyncMock()
@@ -138,7 +153,9 @@ class TestDisconnect:
         store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
 
     async def test_disabled_overrides_known_phone(self):
-        ctx = await _make_action().get_status(_make_settings(signal_phone_number="+43123"), signal_disabled=True)
+        action = _make_action()
+        action.disabled = True
+        ctx = await action.get_status(_make_settings(signal_phone_number="+43123"))
         assert ctx["signal_status"] == "disconnected"
 
     async def test_db_cleanup_runs_even_if_unlink_fails(self):

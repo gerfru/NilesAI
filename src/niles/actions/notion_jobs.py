@@ -4,9 +4,20 @@
 import asyncio
 import logging
 from contextlib import AsyncExitStack
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from ..config import Settings
+from ..notion_store import NotionStore
+from ..settings_store import SettingsStore
 
 from ..sync.notion import NotionSync
 from ..sync.notion_embeddings import NotionEmbeddingPipeline
+
+if TYPE_CHECKING:
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    from ..agent.core import NilesAgent
 
 logger = logging.getLogger(__name__)
 
@@ -51,3 +62,27 @@ class NotionJobs:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
         await self._clients.aclose()
+
+
+@dataclass
+class NotionSetupAction:
+    """Serialize changes to the active integration, including cleanup retries."""
+
+    settings: Settings
+    settings_store: SettingsStore
+    store: NotionStore
+    agent: "NilesAgent"
+    scheduler: "AsyncIOScheduler"
+    jobs: NotionJobs | None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    async def stop_and_clear(self) -> None:
+        self.settings.feature_notion = False
+        self.settings.notion_token = ""
+        self.agent.set_notion_retriever(None)
+        if self.scheduler.get_job("notion_sync"):
+            self.scheduler.remove_job("notion_sync")
+        if self.jobs:
+            await self.jobs.close()
+            self.jobs = None
+        await self.store.clear_all()

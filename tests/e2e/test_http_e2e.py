@@ -49,7 +49,6 @@ def _create_test_app(agent, pool) -> FastAPI:
     app.state.vikunja_provisioner = None
     app.state.shutdown_event = asyncio.Event()
     app.state.http_clients = AsyncMock()
-    app.state.notion_retriever = None
     app.state.pool = pool
 
     return app

@@ -333,7 +333,7 @@ async def _workspace_context(
         "available_channels": channels,
         "vikunja_url": settings.vikunja_public_url or "",
         "feature_search": settings.feature_search,
-        "feature_notion": settings.feature_notion and bool(getattr(state, "notion_retriever", None)),
+        "feature_notion": settings.feature_notion and bool(state.agent.notion_retriever),
     }
 
 

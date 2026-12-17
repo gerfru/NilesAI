@@ -394,7 +394,7 @@ async def chat_stream(
         interrupted = 'data: {"type":"error"}\n\n' if project else 'data: {"type":"done","saved":false}\n\n'
         ACTIVE_SSE.inc()
         try:
-            retriever = getattr(request.app.state, "notion_retriever", None)
+            retriever = agent.notion_retriever
             if notion_search and retriever:
                 event["content"] = await _enrich_with_notion_context(message, retriever)
             async for item in agent.process_event_stream(event):
