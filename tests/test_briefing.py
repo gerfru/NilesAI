@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from niles.actions.briefing import BriefingGenerator
+from niles.whatsapp_store import WhatsAppSessionStore
 
 TZ = ZoneInfo("Europe/Vienna")
 
@@ -382,7 +383,7 @@ class TestSendBriefingReturnValue:
         briefing_gen = AsyncMock()
         briefing_gen.generate_daily = AsyncMock(return_value="Test")
         app_state = SimpleNamespace(
-            pool=pool,
+            wa_store=WhatsAppSessionStore(pool),
             briefing_generator=briefing_gen,
             whatsapp_action=AsyncMock(),
             settings=self._make_settings("whatsapp"),
@@ -401,7 +402,7 @@ class TestSendBriefingReturnValue:
         briefing_gen = AsyncMock()
         briefing_gen.generate_weekly = AsyncMock(return_value="Test")
         app_state = SimpleNamespace(
-            pool=pool,
+            wa_store=WhatsAppSessionStore(pool),
             briefing_generator=briefing_gen,
             whatsapp_action=AsyncMock(),
             settings=self._make_settings("whatsapp"),
@@ -427,7 +428,7 @@ class TestSendBriefingReturnValue:
         briefing_gen.generate_daily = AsyncMock(return_value="Test briefing")
         whatsapp = AsyncMock()
         app_state = SimpleNamespace(
-            pool=pool,
+            wa_store=WhatsAppSessionStore(pool),
             briefing_generator=briefing_gen,
             whatsapp_action=whatsapp,
             settings=self._make_settings("whatsapp"),
@@ -435,6 +436,7 @@ class TestSendBriefingReturnValue:
 
         result = await send_daily_briefing(app_state)
         assert result is True
+        briefing_gen.generate_daily.assert_awaited_once_with(user_id=1)
         whatsapp.send_message.assert_called_once_with(
             to="435000000000",
             text="Test briefing",
@@ -449,7 +451,7 @@ class TestSendBriefingReturnValue:
         briefing_gen = AsyncMock()
         briefing_gen.generate_daily = AsyncMock(side_effect=RuntimeError("boom"))
         app_state = SimpleNamespace(
-            pool=AsyncMock(),
+            wa_store=WhatsAppSessionStore(AsyncMock(fetchrow=AsyncMock(return_value=None))),
             briefing_generator=briefing_gen,
             whatsapp_action=AsyncMock(),
             settings=self._make_settings("whatsapp"),
@@ -473,7 +475,7 @@ class TestSendBriefingReturnValue:
             weather_longitude="",
         )
         app_state = SimpleNamespace(
-            pool=AsyncMock(),
+            wa_store=WhatsAppSessionStore(AsyncMock(fetchrow=AsyncMock(side_effect=OSError("unavailable")))),
             briefing_generator=briefing_gen,
             whatsapp_action=AsyncMock(),
             signal_action=signal_action,
@@ -508,7 +510,7 @@ class TestSendBriefingReturnValue:
             weather_longitude="",
         )
         app_state = SimpleNamespace(
-            pool=pool,
+            wa_store=WhatsAppSessionStore(pool),
             briefing_generator=briefing_gen,
             whatsapp_action=whatsapp,
             signal_action=signal_action,

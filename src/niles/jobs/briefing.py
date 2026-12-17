@@ -20,14 +20,9 @@ async def _get_connected_session(
     Queries the whatsapp_sessions table for any session with status='connected'.
     Returns (None, None, None) if no connected session exists.
     """
-    pool = app_state.pool
     try:
-        row = await pool.fetchrow(
-            "SELECT phone_number, instance_name, user_id FROM whatsapp_sessions "
-            "WHERE status = 'connected' AND phone_number IS NOT NULL "
-            "LIMIT 1"
-        )
-    except Exception:
+        row = await app_state.wa_store.get_briefing_session()
+    except RuntimeError:
         logger.warning("Briefing: whatsapp_sessions nicht abrufbar")
         return None, None, None
 

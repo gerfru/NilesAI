@@ -10,6 +10,40 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 
 
 class TestCardDAVWrites:
+    async def test_source_ownership_and_sync_status(self, pool_in_tx, seed_user):
+        store = ContactStore(pool_in_tx)
+        source = await store.add_source("Private", "https://dav.example.org", "owner", "opaque", seed_user)
+        assert "auth_password" not in source
+        source_id = source["id"]
+        assert not await store.get_sources(seed_user + 1)
+        for other in (seed_user + 1, None):
+            assert await store.source_for_sync(source_id, other) is None
+            assert not await store.remove_source(source_id, other)
+            await store.record_sync(source_id, other, "wrong owner")
+        assert (await store.get_sources(seed_user))[0]["last_error"] is None
+        await store.record_sync(source_id, seed_user, "offline")
+        row = (await store.get_sources(seed_user))[0]
+        assert row["last_error"] == "offline" and row["last_synced"] is None
+        await store.record_sync(source_id, seed_user)
+        row = (await store.get_sources(seed_user))[0]
+        assert row["last_synced"] and row["last_error"] is None
+        assert "auth_password" not in row
+        assert await store.remove_source(source_id, seed_user)
+
+    async def test_claim_rolls_back_source_if_contact_conflicts(self, pool_in_tx, db_conn, seed_user):
+        store = ContactStore(pool_in_tx)
+        assert await store.migrate_source("https://dav.example.org", "legacy", "")
+        assert not await store.migrate_source("https://other.example.org", "legacy", "")
+        await db_conn.execute(
+            "INSERT INTO contacts(full_name, cardav_uid, user_id) VALUES ('A', 'same', NULL), ('B', 'same', $1)",
+            seed_user,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await store.claim_orphan_sources(seed_user)
+        assert not await store.get_sources(seed_user)
+        assert await store.source_count() == 1
+        assert (await store.all_sources_for_sync())[0]["user_id"] is None
+
     async def test_atomic_replacement_per_user(self, pool_in_tx, db_conn, seed_user):
         other = await db_conn.fetchval(
             "INSERT INTO users (email, display_name, auth_method) VALUES ('other@example.com', 'Other', 'password') "

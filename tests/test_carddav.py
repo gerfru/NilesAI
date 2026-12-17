@@ -4,7 +4,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from niles.contact_store import ContactStore
+from niles.crypto import FieldEncryptor
 from niles.sync.carddav import CardDAVSync
+from niles.sync.carddav_manager import CardDAVSourceManager
 
 
 SAMPLE_PROPFIND_XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -70,11 +73,24 @@ def pool():
 @pytest.fixture
 def sync(pool):
     return CardDAVSync(
-        pool,
+        ContactStore(pool),
         carddav_url="https://dav.example.com/carddav/32",
         auth=("testuser", "testpass"),
         client=AsyncMock(),
     )
+
+
+class TestCardDAVSourceManager:
+    @pytest.mark.parametrize("encrypted", [True, False])
+    async def test_migrate_legacy_password(self, encrypted):
+        pool = AsyncMock()
+        enc = FieldEncryptor(FieldEncryptor.generate_key())
+        manager = CardDAVSourceManager(ContactStore(pool), encryptor=enc, client=AsyncMock())
+        password = enc.encrypt("legacy") if encrypted else "legacy"
+        await manager.initialize({"carddav_url": "https://dav.example.org", "carddav_password": password})
+        stored = pool.execute.await_args.args[-1]
+        assert stored != "legacy"
+        assert enc.decrypt(stored) == "legacy"
 
 
 class TestPropfind:

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from niles.contact_store import ContactStore
 from niles.network import is_private_host, resolve_public_ip
 
 
@@ -142,7 +143,7 @@ class TestCardDAVManagerSSRF:
         from niles.sync.carddav_manager import CardDAVSourceManager
 
         pool = AsyncMock()
-        mgr = CardDAVSourceManager(pool, client=AsyncMock())
+        mgr = CardDAVSourceManager(ContactStore(pool), client=AsyncMock())
 
         with patch("niles.sync.carddav_manager.is_private_host", return_value=True):
             with pytest.raises(ValueError, match="Interne Adressen"):
@@ -153,7 +154,7 @@ class TestCardDAVManagerSSRF:
 
         pool = AsyncMock()
         pool.fetchrow = AsyncMock(return_value={"id": 1, "url": "https://dav.example.com"})
-        mgr = CardDAVSourceManager(pool, client=AsyncMock())
+        mgr = CardDAVSourceManager(ContactStore(pool), client=AsyncMock())
 
         with patch("niles.sync.carddav_manager.is_private_host", return_value=False):
             result = await mgr.add_source("https://dav.example.com/contacts", "user", "pass")
@@ -163,7 +164,7 @@ class TestCardDAVManagerSSRF:
         from niles.sync.carddav_manager import CardDAVSourceManager
 
         pool = AsyncMock()
-        mgr = CardDAVSourceManager(pool, client=AsyncMock())
+        mgr = CardDAVSourceManager(ContactStore(pool), client=AsyncMock())
 
         with pytest.raises(ValueError, match="HTTPS"):
             await mgr.test_connection("http://dav.example.com/contacts", "user", "pass")
@@ -172,7 +173,7 @@ class TestCardDAVManagerSSRF:
         from niles.sync.carddav_manager import CardDAVSourceManager
 
         pool = AsyncMock()
-        mgr = CardDAVSourceManager(pool, client=AsyncMock())
+        mgr = CardDAVSourceManager(ContactStore(pool), client=AsyncMock())
 
         with patch("niles.sync.carddav_manager.is_private_host", return_value=True):
             with pytest.raises(ValueError, match="Interne Adressen"):

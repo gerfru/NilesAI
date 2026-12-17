@@ -8,10 +8,10 @@ Each user has their own CardDAV sources with encrypted credentials.
 import logging
 from urllib.parse import urlparse
 
-import asyncpg
 import httpx
 from cryptography.fernet import InvalidToken
 
+from ..contact_store import ContactStore
 from ..crypto import FieldEncryptor
 from ..network import is_private_host
 from ..redaction import redact_credentials
@@ -32,18 +32,23 @@ class CardDAVSourceManager:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        contacts: ContactStore,
         *,
         encryptor: FieldEncryptor | None = None,
         client: httpx.AsyncClient,
     ):
-        self.pool = pool
+        self._contacts = contacts
         self._enc = encryptor
         self._client = client
 
-    async def initialize(self) -> None:
+    async def initialize(self, overrides: dict) -> None:
         """Run post-migration business logic."""
-        await self._migrate_settings_source()
+        if url := overrides.get("carddav_url"):
+            password = overrides.get("carddav_password") or ""
+            if self._enc and password and not password.startswith("v1:"):
+                password = self._enc.encrypt(password)
+            if await self._contacts.migrate_source(url, overrides.get("carddav_user", ""), password):
+                logger.info("Migrated legacy CardDAV config to carddav_sources table")
         logger.info("CardDAV source manager initialized")
 
     # --- CRUD ---
@@ -72,14 +77,7 @@ class CardDAVSourceManager:
             name = url.split("//", 1)[-1].split("/")[0][:80]
 
         enc_password = self._enc.encrypt(auth_password) if self._enc and auth_password else auth_password
-        row = await self.pool.fetchrow(
-            """
-            INSERT INTO carddav_sources
-                (name, url, auth_user, auth_password, user_id)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, name, url, auth_user, user_id,
-                      last_synced, last_error, created_at
-            """,
+        row = await self._contacts.add_source(
             name.strip(),
             url.strip(),
             auth_user.strip(),
@@ -87,56 +85,22 @@ class CardDAVSourceManager:
             user_id,
         )
         logger.info("Added CardDAV source: %s", name)
-        return dict(row)
+        return row
 
     async def remove_source(self, source_id: int, user_id: int | None = None) -> bool:
         """Remove a CardDAV source. Contacts are CASCADE-deleted."""
-        result = await self.pool.execute(
-            "DELETE FROM carddav_sources WHERE id = $1 AND ($2::integer IS NULL OR user_id = $2)",
-            source_id,
-            user_id,
-        )
-        removed = result == "DELETE 1"
+        removed = await self._contacts.remove_source(source_id, user_id)
         if removed:
             logger.info("Removed CardDAV source %d", source_id)
         return removed
 
-    async def get_sources(self, *, user_id: int | None = None) -> list[dict]:
-        """List CardDAV sources, optionally filtered by user_id."""
-        rows = await self.pool.fetch(
-            """
-            SELECT id, name, url, auth_user, user_id,
-                   last_synced, last_error, created_at
-            FROM carddav_sources
-            WHERE ($1::integer IS NULL OR user_id = $1)
-            ORDER BY created_at
-            """,
-            user_id,
-        )
-        return [dict(r) for r in rows]
+    async def get_sources(self, *, user_id: int) -> list[dict]:
+        """List the user's sources without credentials."""
+        return await self._contacts.get_sources(user_id)
 
     async def claim_orphan_sources(self, user_id: int) -> int:
         """Assign orphan sources and their contacts to the given user."""
-        result = await self.pool.execute(
-            "UPDATE carddav_sources SET user_id = $1 WHERE user_id IS NULL",
-            user_id,
-        )
-        source_count = int(result.split()[-1])
-
-        contact_result = await self.pool.execute(
-            "UPDATE contacts SET user_id = $1 WHERE user_id IS NULL",
-            user_id,
-        )
-        contact_count = int(contact_result.split()[-1])
-
-        if source_count > 0 or contact_count > 0:
-            logger.info(
-                "Claimed %d orphan CardDAV source(s) and %d contact(s) for user %d",
-                source_count,
-                contact_count,
-                user_id,
-            )
-        return source_count
+        return await self._contacts.claim_orphan_sources(user_id)
 
     async def test_connection(self, url: str, auth_user: str, auth_password: str) -> tuple[bool, str]:
         """Test a CardDAV connection before saving."""
@@ -147,7 +111,7 @@ class CardDAVSourceManager:
         if is_private_host(hostname):
             raise ValueError("Interne Adressen sind nicht erlaubt")
         sync = CardDAVSync(
-            self.pool,
+            self._contacts,
             carddav_url=url,
             auth=(auth_user, auth_password),
             client=self._client,
@@ -158,11 +122,11 @@ class CardDAVSourceManager:
 
     async def sync_all(self) -> int:
         """Sync all CardDAV sources. Returns total contacts synced."""
-        sources = await self.pool.fetch("SELECT id, url, auth_user, auth_password, user_id FROM carddav_sources")
+        sources = await self._contacts.all_sources_for_sync()
         total = 0
         for src in sources:
             try:
-                count = await self._sync_one(dict(src))
+                count = await self._sync_one(src)
                 total += count
             except Exception:
                 logger.exception("CardDAV sync failed for source %d", src["id"])
@@ -175,18 +139,10 @@ class CardDAVSourceManager:
 
     async def sync_source(self, source_id: int, user_id: int | None = None) -> int | None:
         """Sync a single source by ID. Returns contact count or None."""
-        row = await self.pool.fetchrow(
-            """
-            SELECT id, url, auth_user, auth_password, user_id
-            FROM carddav_sources
-            WHERE id = $1 AND ($2::integer IS NULL OR user_id = $2)
-            """,
-            source_id,
-            user_id,
-        )
+        row = await self._contacts.source_for_sync(source_id, user_id)
         if not row:
             return None
-        return await self._sync_one(dict(row))
+        return await self._sync_one(row)
 
     async def _sync_one(self, src: dict) -> int:
         """Sync a single source row."""
@@ -202,7 +158,7 @@ class CardDAVSourceManager:
                 raise
 
         sync = CardDAVSync(
-            self.pool,
+            self._contacts,
             carddav_url=src["url"],
             auth=(src["auth_user"], password),
             user_id=src["user_id"],
@@ -211,67 +167,9 @@ class CardDAVSourceManager:
         )
         try:
             count = await sync.sync_contacts()
-            await self.pool.execute(
-                "UPDATE carddav_sources SET last_synced = NOW(), last_error = NULL WHERE id = $1",
-                src["id"],
-            )
-            return count
         except Exception as exc:
             safe = redact_credentials(str(exc))[:500]
-            await self.pool.execute(
-                "UPDATE carddav_sources SET last_error = $1 WHERE id = $2",
-                safe,
-                src["id"],
-            )
+            await self._contacts.record_sync(src["id"], src["user_id"], safe)
             raise
-
-    # --- Legacy migration ---
-
-    async def _migrate_settings_source(self) -> None:
-        """Auto-migrate legacy settings_overrides CardDAV config.
-
-        If carddav_sources is empty and settings_overrides contains
-        carddav_url, create an orphan source row (user_id=NULL) that
-        will be claimed by the first user to visit settings.
-        """
-        count = await self.pool.fetchval("SELECT COUNT(*) FROM carddav_sources")
-        if count > 0:
-            return
-
-        row = await self.pool.fetchrow("SELECT value FROM settings_overrides WHERE key = 'carddav_url'")
-        if not row:
-            return
-
-        import json
-
-        url = json.loads(row["value"])
-        if not url:
-            return
-
-        user_row = await self.pool.fetchrow("SELECT value FROM settings_overrides WHERE key = 'carddav_user'")
-        pass_row = await self.pool.fetchrow("SELECT value FROM settings_overrides WHERE key = 'carddav_password'")
-
-        auth_user = json.loads(user_row["value"]) if user_row else ""
-        auth_password = pass_row["value"] if pass_row else ""
-        # auth_password may be JSON-encoded or already encrypted
-        if auth_password and not auth_password.startswith("v1:"):
-            try:
-                auth_password = json.loads(auth_password)
-            except json.JSONDecodeError, TypeError:
-                pass
-
-        # Re-encrypt with FieldEncryptor if available
-        enc_password = self._enc.encrypt(auth_password) if self._enc and auth_password else auth_password
-
-        await self.pool.execute(
-            """
-            INSERT INTO carddav_sources (name, url, auth_user, auth_password)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT DO NOTHING
-            """,
-            "CardDAV (migriert)",
-            url,
-            auth_user,
-            enc_password,
-        )
-        logger.info("Migrated legacy CardDAV config to carddav_sources table")
+        await self._contacts.record_sync(src["id"], src["user_id"])
+        return count

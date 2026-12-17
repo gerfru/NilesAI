@@ -28,6 +28,9 @@ leak (the same root cause as the W2 fail-closed isolation fix).
 
 - Clear, testable data-access boundary; query logic and scoping live in one place.
 - Tests inject fake Stores instead of mocking a database.
+- CardDAV uses `ContactStore` for both contacts and sources. User requests require
+  an owner for source lookup and removal; global scheduling uses separate methods.
+  `WhatsAppSessionStore` resolves the scheduled briefing recipient and owner together.
 - New offenders are caught automatically by the fitness test.
 - The test records remaining query counts and driver imports by module. Shrink
   these exceptions when moving queries into Stores. `memory/history.py` is a
