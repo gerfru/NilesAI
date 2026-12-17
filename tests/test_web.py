@@ -1,6 +1,8 @@
 """Tests for web GUI router."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -37,7 +39,7 @@ from niles.sources.web import (
 from niles.sources.web._auth import _login_attempts, _record_login_attempt
 from niles.sources.web._chat import _CHAT_PAGE_SIZE
 from niles.sources.web._core import _verify_csrf, _workspace_context
-from niles.sources.web._deps import get_notion_setup, get_settings_action, get_signal_action
+from niles.sources.web._deps import Workspace, get_chats, get_notion_setup, get_settings_action, get_signal_action
 
 CSRF_TOKEN = "test-csrf-token"
 _TEST_NILES_KEY = "test-niles-key"
@@ -128,11 +130,32 @@ def _make_request(
         request.app.state.user_store.get_by_id.return_value = _TEST_USER
     request.app.state.wa_store = wa_store
     request.app.state.vikunja_provisioner = None
-    request.app.state.shutdown_event = None
+    request.app.state.shutdown_event = asyncio.Event()
     request.app.state.http_clients = http_clients or MagicMock()
     request.client.host = client_ip
     request.url.scheme = "http"
     return request
+
+
+def _navigation(state):
+    return Workspace(state.chat_store, state.project_store, state.settings, bool(state.agent.notion_retriever))
+
+
+async def _chat_page(request):
+    state = request.app.state
+    return await chat_page(request, _navigation(state), state.history, state.wa_store, state.whatsapp_action)
+
+
+async def _send(request, message):
+    state = request.app.state
+    return await chat_send(request, state.chat_store, state.agent, state.settings, message)
+
+
+async def _stream(request, message):
+    state = request.app.state
+    return await chat_stream(
+        request, state.chat_store, state.agent, state.settings, state.history, state.shutdown_event, message
+    )
 
 
 def _auth_cookies():
@@ -318,7 +341,7 @@ class TestWebAuth:
 
     async def test_chat_page_redirects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await chat_page(request)
+        response = await _chat_page(request)
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/login"
 
@@ -393,9 +416,12 @@ _B = "22222222-2222-2222-2222-222222222222"
 async def workspace():
     app = FastAPI()
     app.include_router(router)
-    state = app.state
-    state.settings = _make_settings(feature_notion=True)
-    state.user_store = None
+    app.state.settings = _make_settings(feature_notion=True)
+    app.state.user_store = None
+    state = SimpleNamespace(
+        settings=app.state.settings, wa_store=None, whatsapp_action=AsyncMock(), shutdown_event=asyncio.Event()
+    )
+    app.state.ctx = state
     state.chat_store = AsyncMock()
     state.chat_store.get.return_value = {"project_id": _A}
     state.chat_store.create.return_value = "web-chat-new"
@@ -415,6 +441,22 @@ async def workspace():
 
 
 class TestWorkspace:
+    async def test_archive_uses_injected_store_and_signed_owner(self):
+        app = FastAPI()
+        app.include_router(router)
+        app.state.settings = _make_settings()
+        chats = AsyncMock()
+        chats.archive.return_value = False
+        app.dependency_overrides[get_chats] = lambda: chats
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test/ui/api/", cookies=_auth_cookies()
+        ) as client:
+            assert (await client.post("chats/foreign/archive")).status_code == 403
+            chats.archive.assert_not_awaited()
+            response = await client.post("chats/foreign/archive", headers=_csrf_headers(), data={"uid": "2"})
+        assert response.status_code == 404
+        chats.archive.assert_awaited_once_with(1, "foreign")
+
     async def test_project_entry_and_chat_keep_same_navigation_and_context(self, workspace):
         client, state = workspace
         state.project_store.list_for_user.return_value = [
@@ -457,7 +499,7 @@ class TestWorkspace:
             {"chat_id": str(i), "title": "Gleich", "project_id": pid} for i, pid in enumerate([_A, None, _A, "missing"])
         ]
         state.chat_store.list_for_user.return_value = chats
-        ctx = await _workspace_context(request, _TEST_USER, active_chat="2")
+        ctx = await _workspace_context(_navigation(state), _TEST_USER, active_chat="2")
         assert ctx["groups"] == {_A: [chats[0], chats[2]], _B: [], "": [chats[1]]}
         assert ctx["chats"] == chats[:3]
         assert ctx["current_chat"] == chats[2] and ctx["project"]["id"] == _A
@@ -503,6 +545,18 @@ class TestWorkspace:
             state.chat_store.create.assert_not_awaited()
         else:
             state.chat_store.create.assert_awaited_once_with(1, project_id=_A)
+
+    async def test_shutdown_interrupts_stream_without_touching_chat(self, workspace):
+        client, state = workspace
+
+        async def stream(event):
+            state.shutdown_event.set()
+            yield {"type": "chunk", "text": "late"}
+
+        state.agent.process_event_stream = stream
+        response = await client.post("chat/stream", data={"message": "Hallo", "chat": "old", "expected": _A})
+        assert json.loads(response.text.removeprefix("data: ")) == {"type": "done", "saved": False}
+        state.chat_store.touch.assert_not_awaited()
 
     async def test_unpersisted_project_reply_is_not_complete(self, workspace):
         client, state = workspace
@@ -576,7 +630,7 @@ class TestChatEndpoints:
             agent=agent,
         )
 
-        await chat_send(request, message="Hi there")
+        await _send(request, message="Hi there")
 
         agent.process_event.assert_called_once()
         event = agent.process_event.call_args[0][0]
@@ -586,13 +640,13 @@ class TestChatEndpoints:
 
     async def test_chat_send_rejects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await chat_send(request, message="test")
+        response = await _send(request, message="test")
         assert response.status_code == 401
         assert response.headers.get("HX-Redirect") == "/ui/login"
 
     async def test_chat_send_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await chat_send(request, message="test")
+        response = await _send(request, message="test")
         assert response.status_code == 403
 
     async def test_chat_send_handles_agent_error(self):
@@ -603,7 +657,7 @@ class TestChatEndpoints:
             headers=_csrf_headers(),
             agent=agent,
         )
-        response = await chat_send(request, message="hello")
+        response = await _send(request, message="hello")
         body = response.body.decode()
         assert "Fehler" in body
 
@@ -615,19 +669,19 @@ class TestChatEndpoints:
             chat_store=chat_store,
         )
 
-        response = await chat_clear(request, chat="web-user-1")
+        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
 
         chat_store.archive.assert_called_once_with(1, "web-user-1")
         assert response.headers.get("HX-Redirect") == "/ui/chat"
 
     async def test_chat_clear_rejects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await chat_clear(request, chat="web-user-1")
+        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
         assert response.status_code == 401
 
     async def test_chat_clear_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await chat_clear(request, chat="web-user-1")
+        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
         assert response.status_code == 403
 
     async def test_chat_page_loads_history_paginated(self):
@@ -641,7 +695,7 @@ class TestChatEndpoints:
             history=history,
         )
 
-        await chat_page(request)
+        await _chat_page(request)
 
         history.get_recent.assert_called_once_with("web-user-1", limit=_CHAT_PAGE_SIZE)
 
@@ -904,7 +958,7 @@ class TestChatStreamEndpoint:
             agent=agent,
         )
 
-        response = await chat_stream(request, message="Hi")
+        response = await _stream(request, message="Hi")
 
         assert response.media_type == "text/event-stream"
         assert response.headers.get("X-Accel-Buffering") == "no"
@@ -921,12 +975,12 @@ class TestChatStreamEndpoint:
 
     async def test_stream_rejects_without_auth(self):
         request = _make_request(cookies={})
-        response = await chat_stream(request, message="test")
+        response = await _stream(request, message="test")
         assert response.status_code == 401
 
     async def test_stream_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await chat_stream(request, message="test")
+        response = await _stream(request, message="test")
         assert response.status_code == 403
 
     async def test_stream_rejects_long_message(self):
@@ -934,7 +988,7 @@ class TestChatStreamEndpoint:
             cookies=_auth_cookies(),
             headers=_csrf_headers(),
         )
-        response = await chat_stream(request, message="x" * 2001)
+        response = await _stream(request, message="x" * 2001)
         assert response.status_code == 400
 
     async def test_stream_handles_agent_error(self):
@@ -950,7 +1004,7 @@ class TestChatStreamEndpoint:
             agent=agent,
         )
 
-        response = await chat_stream(request, message="hello")
+        response = await _stream(request, message="hello")
 
         body = b""
         async for chunk in response.body_iterator:

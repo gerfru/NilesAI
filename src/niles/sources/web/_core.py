@@ -15,22 +15,18 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from niles.types import AppState, ChatInfo
+from niles.types import ChatInfo
 
 if TYPE_CHECKING:
     from niles.chat_store import ChatStore
     from niles.config import Settings
     from niles.types import WhatsAppSession
     from niles.whatsapp_store import WhatsAppSessionStore
+    from ._deps import Workspace
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ui", tags=["web-ui"])
-
-
-def _state(request: Request) -> AppState:
-    """Return typed app.state for mypy attribute resolution."""
-    return request.app.state  # type: ignore[return-value]  # AppState protocol not recognized by mypy
 
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "templates"
@@ -283,7 +279,7 @@ def _mutation_response(request: Request, redirect: str, **headers: str) -> Respo
 
 
 async def _workspace_context(
-    request: Request,
+    workspace: "Workspace",
     user: dict,
     *,
     active_chat: str = "",
@@ -292,14 +288,13 @@ async def _workspace_context(
     readonly: bool = False,
     select_default: bool = False,
 ) -> dict[str, Any]:
-    state = _state(request)
     uid = user["uid"]
-    projects = await state.project_store.list_for_user(uid)
-    chats = await state.chat_store.list_for_user(uid)
+    projects = await workspace.projects.list_for_user(uid)
+    chats = await workspace.chats.list_for_user(uid)
     if select_default and not active_chat and not readonly:
         if not chats:
-            created = await state.chat_store.create(uid)
-            first = await state.chat_store.get(uid, created)
+            created = await workspace.chats.create(uid)
+            first = await workspace.chats.get(uid, created)
             if first:
                 chats.append(first)
         if chats:
@@ -316,7 +311,7 @@ async def _workspace_context(
         if chat["chat_id"] == active_chat:
             current_chat = chat
             project_id = key
-    settings = state.settings
+    settings = workspace.settings
     channels = [("web", "Web-Chat")]
     if settings.signal_api_url and settings.signal_phone_number:
         channels.append(("signal", "Signal"))
@@ -333,7 +328,7 @@ async def _workspace_context(
         "available_channels": channels,
         "vikunja_url": settings.vikunja_public_url or "",
         "feature_search": settings.feature_search,
-        "feature_notion": settings.feature_notion and bool(state.agent.notion_retriever),
+        "feature_notion": settings.feature_notion and workspace.notion_available,
     }
 
 

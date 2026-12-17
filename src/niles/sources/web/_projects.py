@@ -15,6 +15,7 @@ from ._core import (
     router,
     templates,
 )
+from ._deps import Projects, WorkspaceDep
 
 
 def _validate_project(name: str, instructions: str) -> Response | None:
@@ -26,14 +27,14 @@ def _validate_project(name: str, instructions: str) -> Response | None:
 
 
 @router.get("/projects", response_class=HTMLResponse)
-async def projects_page(request: Request) -> Response:
+async def projects_page(request: Request, workspace: WorkspaceDep) -> Response:
     """Project overview: the user's projects with chat counts."""
     user, error = await _require_auth_page(request)
     if error:
         return error
     assert user is not None
 
-    context = await _workspace_context(request, user)
+    context = await _workspace_context(workspace, user)
     response = templates.TemplateResponse(
         request,
         "projects.html",
@@ -44,14 +45,14 @@ async def projects_page(request: Request) -> Response:
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-async def project_detail_page(request: Request, project_id: str) -> Response:
+async def project_detail_page(request: Request, project_id: str, workspace: WorkspaceDep) -> Response:
     """Project detail: custom instructions + the chats inside the project."""
     user, error = await _require_auth_page(request)
     if error:
         return error
     assert user is not None
 
-    context = await _workspace_context(request, user, project_id=project_id)
+    context = await _workspace_context(workspace, user, project_id=project_id)
     if context["project"] is None:
         return HTMLResponse(
             '<html lang="de"><main><h1>Projekt nicht gefunden.</h1><a href="/ui/projects">Alle Projekte</a></main></html>',
@@ -69,6 +70,7 @@ async def project_detail_page(request: Request, project_id: str) -> Response:
 @router.post("/api/projects", response_class=HTMLResponse)
 async def project_create(
     request: Request,
+    projects: Projects,
     name: Annotated[str, Form()] = "",
     instructions: Annotated[str, Form()] = "",
 ) -> Response:
@@ -81,7 +83,7 @@ async def project_create(
     if invalid := _validate_project(name, instructions):
         return invalid
 
-    project_id = await request.app.state.project_store.create(user["uid"], name, instructions)
+    project_id = await projects.create(user["uid"], name, instructions)
     return _mutation_response(request, f"/ui/projects/{project_id}", **{"X-Project-ID": project_id})
 
 
@@ -89,6 +91,7 @@ async def project_create(
 async def project_update(
     request: Request,
     project_id: str,
+    projects: Projects,
     name: Annotated[str, Form()] = "",
     instructions: Annotated[str, Form()] = "",
 ) -> Response:
@@ -101,33 +104,35 @@ async def project_update(
     if invalid := _validate_project(name, instructions):
         return invalid
 
-    updated = await request.app.state.project_store.update(user["uid"], project_id, name, instructions)
+    updated = await projects.update(user["uid"], project_id, name, instructions)
     if not updated:
         return PlainTextResponse("Projekt nicht gefunden.", 404)
     return _mutation_response(request, f"/ui/projects/{project_id}")
 
 
 @router.post("/api/projects/{project_id}/pin")
-async def project_pin(request: Request, project_id: str, pinned: Annotated[str, Form()] = "") -> Response:
+async def project_pin(
+    request: Request, project_id: str, projects: Projects, pinned: Annotated[str, Form()] = ""
+) -> Response:
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
     if pinned not in ("true", "false"):
         return PlainTextResponse("Ungültige Auswahl.", 400)
-    if not await request.app.state.project_store.set_pinned(user["uid"], project_id, pinned == "true"):
+    if not await projects.set_pinned(user["uid"], project_id, pinned == "true"):
         return PlainTextResponse("Projekt nicht gefunden.", 404)
     return _mutation_response(request, "/ui/projects")
 
 
 @router.post("/api/projects/{project_id}/archive", response_class=HTMLResponse)
-async def project_archive(request: Request, project_id: str) -> Response:
+async def project_archive(request: Request, project_id: str, projects: Projects) -> Response:
     """Archive a project (soft-delete); its chats fall back to 'no project'."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    if not await request.app.state.project_store.archive(user["uid"], project_id):
+    if not await projects.archive(user["uid"], project_id):
         return PlainTextResponse("Projekt nicht gefunden.", 404)
     return _mutation_response(request, "/ui/projects")

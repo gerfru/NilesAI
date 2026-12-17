@@ -19,10 +19,8 @@ LEGACY_ROUTERS = {
     "_auth",
     "_briefing",
     "_calendar",
-    "_chat",
     "_contacts",
     "_core",
-    "_projects",
     "_weather",
     "_whatsapp",
 }

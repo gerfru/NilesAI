@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated
 
 import structlog
 from fastapi import Form, Query, Request, Response
@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 
 from ...chat_store import ProjectUnavailable
 from ...metrics import ACTIVE_SSE
+from ...types import ConversationMessage
 from ..triggers import is_niles_trigger, strip_trigger
 from ._core import (
     _CHAT_PAGE_SIZE,
@@ -28,6 +29,17 @@ from ._core import (
     router,
     templates,
 )
+from ._deps import (
+    ActiveSettings,
+    Agent,
+    Chats,
+    History,
+    Projects,
+    ShutdownEvent,
+    WhatsAppService,
+    WhatsAppSessions,
+    WorkspaceDep,
+)
 
 if TYPE_CHECKING:
     from ...actions.notion import NotionRetriever
@@ -42,7 +54,7 @@ async def _fetch_wa_history(
     instance: str,
     limit: int = 20,
     offset: int = 0,
-) -> tuple[list[dict[str, Any]], bool]:
+) -> tuple[list[ConversationMessage], bool]:
     """Fetch WhatsApp self-chat history from Evolution API.
 
     Returns (messages, has_more) in the same format as
@@ -56,7 +68,7 @@ async def _fetch_wa_history(
     raw = await whatsapp_action.fetch_messages(jid, instance=instance)
 
     # Convert to UI format (raw is sorted oldest-first)
-    all_msgs: list[dict] = []
+    all_msgs: list[ConversationMessage] = []
     for msg in raw:
         text = msg.get("text", "")
         if not text:
@@ -87,6 +99,10 @@ async def _fetch_wa_history(
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
+    workspace: WorkspaceDep,
+    history: History,
+    wa_store: WhatsAppSessions,
+    whatsapp_action: WhatsAppService,
     channel: str = "web",
     chat: str = "",
 ) -> Response:
@@ -96,18 +112,16 @@ async def chat_page(
         return error
     assert user is not None
 
-    wa_store = getattr(request.app.state, "wa_store", None)
-
     # Fetch session once, reuse for channel resolution and tab visibility
     wa_session = None
     if wa_store:
         wa_session = await wa_store.get_session(user["uid"])
 
-    settings = request.app.state.settings
+    settings = workspace.settings
     signal_phone = settings.signal_phone_number if settings.signal_api_url else ""
     chat_id, readonly = await _resolve_channel(user, channel, wa_store, wa_session, signal_phone=signal_phone)
     context = await _workspace_context(
-        request,
+        workspace,
         user,
         active_chat="" if readonly else chat,
         channel=channel if readonly else "web",
@@ -123,16 +137,14 @@ async def chat_page(
         chat_id = context["active_chat"]
 
     # WhatsApp: fetch from Evolution API (source of truth for WA messages)
-    if channel == "whatsapp" and wa_session and wa_session.get("phone_number"):
-        whatsapp_action = request.app.state.whatsapp_action
+    if channel == "whatsapp" and wa_session and (wa_phone := wa_session.get("phone_number")):
         messages, has_more = await _fetch_wa_history(
             whatsapp_action,
-            wa_session["phone_number"],
+            wa_phone,
             wa_session["instance_name"],
             limit=_CHAT_PAGE_SIZE,
         )
     else:
-        history = request.app.state.history
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE)
         has_more = len(messages) == _CHAT_PAGE_SIZE
 
@@ -154,6 +166,11 @@ async def chat_page(
 @router.get("/api/chat/history", response_class=HTMLResponse)
 async def chat_history(
     request: Request,
+    settings: ActiveSettings,
+    chat_store: Chats,
+    history: History,
+    wa_store: WhatsAppSessions,
+    whatsapp_action: WhatsAppService,
     offset: Annotated[int, Query(ge=0)] = 0,
     channel: str = "web",
     chat: str = "",
@@ -163,16 +180,13 @@ async def chat_history(
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
-    wa_store = getattr(request.app.state, "wa_store", None)
-
     # WhatsApp: fetch from Evolution API with pagination
     if channel == "whatsapp" and wa_store:
         wa_session = await wa_store.get_session(user["uid"])
-        if wa_session and wa_session.get("phone_number"):
-            whatsapp_action = request.app.state.whatsapp_action
+        if wa_session and (wa_phone := wa_session.get("phone_number")):
             messages, has_more = await _fetch_wa_history(
                 whatsapp_action,
-                wa_session["phone_number"],
+                wa_phone,
                 wa_session["instance_name"],
                 limit=_CHAT_PAGE_SIZE,
                 offset=offset,
@@ -180,15 +194,12 @@ async def chat_history(
         else:
             messages, has_more = [], False
     else:
-        chat_store = request.app.state.chat_store
-        settings = request.app.state.settings
         phone = settings.signal_phone_number if settings.signal_api_url else ""
         chat_id, _readonly = await _resolve_channel(
             user, channel, wa_store, signal_phone=phone, chat_store=chat_store, chat_param=chat
         )
         if not chat_id:
             return PlainTextResponse("Chat nicht gefunden.", 404)
-        history = request.app.state.history
         messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE, offset=offset)
         has_more = len(messages) == _CHAT_PAGE_SIZE
     return templates.TemplateResponse(
@@ -206,7 +217,7 @@ async def chat_history(
 
 
 async def _prepare_send(
-    request: Request, user: dict, message: str, chat: str, expected: str, project: str = ""
+    request: Request, store: Chats, user: dict, message: str, chat: str, expected: str, project: str = ""
 ) -> tuple[str, str] | Response:
     if not message.strip() or len(message) > 2000:
         return PlainTextResponse("Bitte eine Nachricht mit maximal 2000 Zeichen eingeben.", 400)
@@ -220,7 +231,6 @@ async def _prepare_send(
     if (chat and project) or (expected and not chat) or (_workspace_action(request) and not (project or expected)):
         return PlainTextResponse("Bitte ein eindeutiges Ziel auswählen.", 400)
 
-    store = request.app.state.chat_store
     uid = user["uid"]
     if project:
         try:
@@ -244,6 +254,9 @@ async def _prepare_send(
 @router.post("/api/chat", response_class=HTMLResponse)
 async def chat_send(
     request: Request,
+    chat_store: Chats,
+    agent: Agent,
+    settings: ActiveSettings,
     message: Annotated[str, Form()] = "",
     web_search: Annotated[bool, Form()] = True,
     chat: Annotated[str, Form()] = "",
@@ -258,13 +271,11 @@ async def chat_send(
 
     if project:
         return PlainTextResponse("Neue Projektchats bitte im Projekt starten.", 400)
-    prepared = await _prepare_send(request, user, message, chat, expected)
+    prepared = await _prepare_send(request, chat_store, user, message, chat, expected)
     if isinstance(prepared, Response):
         return prepared
     chat_id, project_instructions = prepared
-    chat_store = request.app.state.chat_store
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
-    agent = request.app.state.agent
     # ISO timestamp for client-side local-time formatting
     now = datetime.now(timezone.utc).isoformat()
     event = {
@@ -272,7 +283,7 @@ async def chat_send(
         "from": chat_id,
         "content": message,
         "metadata": {
-            "web_search": request.app.state.settings.feature_search and web_search,
+            "web_search": settings.feature_search and web_search,
             "project_instructions": project_instructions,
         },
     }
@@ -346,6 +357,11 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
 @router.post("/api/chat/stream")
 async def chat_stream(
     request: Request,
+    chat_store: Chats,
+    agent: Agent,
+    settings: ActiveSettings,
+    history: History,
+    shutdown_event: ShutdownEvent,
     message: Annotated[str, Form()] = "",
     web_search: Annotated[bool, Form()] = True,
     notion_search: Annotated[bool, Form()] = False,
@@ -364,19 +380,16 @@ async def chat_stream(
         return error
     assert user is not None
 
-    prepared = await _prepare_send(request, user, message, chat, expected, project)
+    prepared = await _prepare_send(request, chat_store, user, message, chat, expected, project)
     if isinstance(prepared, Response):
         return prepared
     chat_id, project_instructions = prepared
 
     # Server-side guard: ignore client flags when features are globally disabled.
-    settings = request.app.state.settings
     if not settings.feature_notion:
         notion_search = False
 
-    chat_store = request.app.state.chat_store
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
-    agent = request.app.state.agent
     event = {
         "type": "web",
         "from": chat_id,
@@ -390,7 +403,6 @@ async def chat_stream(
     }
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        shutdown_event = getattr(request.app.state, "shutdown_event", None)
         interrupted = 'data: {"type":"error"}\n\n' if project else 'data: {"type":"done","saved":false}\n\n'
         ACTIVE_SSE.inc()
         try:
@@ -401,12 +413,12 @@ async def chat_stream(
                 # Best-effort drain: checked between LLM responses.
                 # During active inference (10-30s with local models) the
                 # connection stays open until the current chunk completes.
-                if shutdown_event and shutdown_event.is_set():
+                if shutdown_event.is_set():
                     yield interrupted
                     return
                 if project and item["type"] == "done":
                     # The agent also emits done on model failures without persisting a turn.
-                    recent = await request.app.state.history.get_recent(chat_id, limit=2)
+                    recent = await history.get_recent(chat_id, limit=2)
                     if (
                         len(recent) != 2
                         or recent[0]["role"] != "user"
@@ -434,27 +446,26 @@ async def chat_stream(
 
 
 @router.post("/api/chat/clear", response_class=HTMLResponse)
-async def chat_clear(request: Request, chat: str = Form(...)) -> Response:
+async def chat_clear(request: Request, chat_store: Chats, chat: str = Form(...)) -> Response:
     """Archive the active chat (soft-delete), then reload onto another chat."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    if not await request.app.state.chat_store.archive(user["uid"], chat):
+    if not await chat_store.archive(user["uid"], chat):
         return PlainTextResponse("Chat nicht gefunden.", 404)
     return _mutation_response(request, "/ui/chat")
 
 
 @router.post("/api/chats", response_class=HTMLResponse)
-async def chat_create(request: Request, project: Annotated[str, Form()] = "") -> Response:
+async def chat_create(request: Request, chat_store: Chats, project: Annotated[str, Form()] = "") -> Response:
     """Create a new empty chat (optionally inside a project) and switch to it."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    chat_store = request.app.state.chat_store
     form = await request.form()
     if "project" in form and (not project or len(form.getlist("project")) != 1):
         return PlainTextResponse("Projekt nicht gefunden.", 404)
@@ -467,7 +478,12 @@ async def chat_create(request: Request, project: Annotated[str, Form()] = "") ->
 
 @router.post("/api/chats/{chat_id}/move", response_class=HTMLResponse)
 async def chat_move(
-    request: Request, chat_id: str, project: Annotated[str, Form()] = "", expected: Annotated[str, Form()] = ""
+    request: Request,
+    chat_id: str,
+    store: Chats,
+    projects: Projects,
+    project: Annotated[str, Form()] = "",
+    expected: Annotated[str, Form()] = "",
 ) -> Response:
     """Move a chat into a project (or out, when project is empty)."""
     user, error = await _require_auth_and_csrf(request)
@@ -479,7 +495,6 @@ async def chat_move(
         form = await request.form()
         if not expected or len(form.getlist("project")) != 1 or len(form.getlist("expected")) != 1:
             return PlainTextResponse("Bitte Ausgangs- und Zielprojekt angeben.", 400)
-    store = request.app.state.chat_store
     current = await store.get(user["uid"], chat_id)
     if current is None:
         return PlainTextResponse("Chat nicht gefunden.", 404)
@@ -487,7 +502,7 @@ async def chat_move(
     if expected and expected != previous:
         return PlainTextResponse("Projektzuordnung wurde bereits geändert.", 409)
     if project:
-        owned = await request.app.state.project_store.get(user["uid"], project)
+        owned = await projects.get(user["uid"], project)
         if owned is None:
             return PlainTextResponse("Projekt nicht gefunden.", 404)
     if not await store.set_project(user["uid"], chat_id, project or None, expected=previous):
@@ -496,25 +511,26 @@ async def chat_move(
 
 
 @router.patch("/api/chats/{chat_id}", response_class=HTMLResponse)
-async def chat_rename(request: Request, chat_id: str, title: Annotated[str, Form()] = "") -> Response:
+async def chat_rename(
+    request: Request, chat_id: str, workspace: WorkspaceDep, title: Annotated[str, Form()] = ""
+) -> Response:
     """Rename a chat; returns the refreshed sidebar list."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
-    chat_store = request.app.state.chat_store
     if not title.strip() or len(title) > 60:
         return PlainTextResponse("Bitte einen Titel mit maximal 60 Zeichen eingeben.", 400)
-    if not await chat_store.rename(user["uid"], chat_id, title):
+    if not await workspace.chats.rename(user["uid"], chat_id, title):
         return PlainTextResponse("Chat nicht gefunden.", 404)
     if _workspace_action(request):
         return Response(status_code=204)
-    context = await _workspace_context(request, user, active_chat=chat_id)
+    context = await _workspace_context(workspace, user, active_chat=chat_id)
     return templates.TemplateResponse(request, "fragments/chat_list.html", context)
 
 
 @router.post("/api/chats/{chat_id}/archive", response_class=HTMLResponse)
-async def chat_archive(request: Request, chat_id: str) -> Response:
+async def chat_archive(request: Request, chat_id: str, chat_store: Chats) -> Response:
     """Archive a chat (soft-delete) from the sidebar, then reload."""
-    return await chat_clear(request, chat_id)
+    return await chat_clear(request, chat_store, chat_id)
