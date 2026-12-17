@@ -75,6 +75,7 @@ from ._projects import (  # noqa: F401, E402
     project_archive,
     project_create,
     project_detail_page,
+    project_pin,
     project_update,
     projects_page,
 )

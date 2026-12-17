@@ -3,8 +3,13 @@
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from itsdangerous import URLSafeTimedSerializer
+from starlette.datastructures import FormData
 
+from niles.chat_store import ProjectUnavailable
 from niles.config import Settings
 from argon2.exceptions import VerifyMismatchError
 
@@ -24,12 +29,13 @@ from niles.sources.web import (
     login_submit,
     logout,
     ollama_models,
+    router,
     settings_page,
     update_setting,
 )
 from niles.sources.web._auth import _login_attempts, _record_login_attempt
 from niles.sources.web._chat import _CHAT_PAGE_SIZE
-from niles.sources.web._core import _verify_csrf
+from niles.sources.web._core import _verify_csrf, _workspace_context
 
 CSRF_TOKEN = "test-csrf-token"
 _TEST_NILES_KEY = "test-niles-key"
@@ -86,6 +92,7 @@ def _make_request(
 ):
     """Build a mock Request with app.state."""
     request = MagicMock()
+    request.form = AsyncMock(return_value=FormData())
     request.cookies = cookies or {}
     request.headers = headers or {}
     request.app.state.settings = settings or _make_settings()
@@ -95,18 +102,28 @@ def _make_request(
         # Default: a single backfilled chat so _resolve_active_chat yields "web-user-1".
         chat_store = AsyncMock()
         chat_store.list_for_user.return_value = [
-            {"id": "00000000-0000-0000-0000-000000000001", "chat_id": "web-user-1", "title": "Chat", "updated_at": None}
+            {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "chat_id": "web-user-1",
+                "title": "Chat",
+                "updated_at": None,
+                "project_id": None,
+            }
         ]
         chat_store.get.return_value = None
         chat_store.create.return_value = "web-chat-new"
+        chat_store.send_context.return_value = (None, "")
     request.app.state.chat_store = chat_store
     project_store = AsyncMock()
+    project_store.list_for_user.return_value = []
     project_store.instructions_for_chat.return_value = ""
     request.app.state.project_store = project_store
     request.app.state.settings_store = settings_store or AsyncMock()
     request.app.state.settings_action = settings_action or AsyncMock()
     request.app.state.admin_action = admin_action or AsyncMock()
     request.app.state.user_store = user_store or AsyncMock()
+    if user_store is None:
+        request.app.state.user_store.get_by_id.return_value = _TEST_USER
     request.app.state.wa_store = wa_store
     request.app.state.vikunja_provisioner = None
     request.app.state.shutdown_event = None
@@ -364,6 +381,165 @@ class TestWebAuth:
         user, error = await _require_auth_and_csrf(request)
         assert error is None
         assert user["is_admin"] is True
+
+
+_A = "11111111-1111-1111-1111-111111111111"
+_B = "22222222-2222-2222-2222-222222222222"
+
+
+@pytest.fixture
+async def workspace():
+    app = FastAPI()
+    app.include_router(router)
+    state = app.state
+    state.settings = _make_settings(feature_notion=True)
+    state.user_store = None
+    state.chat_store = AsyncMock()
+    state.chat_store.get.return_value = {"project_id": _A}
+    state.chat_store.create.return_value = "web-chat-new"
+    state.chat_store.send_context.return_value = (_A, "Kurz antworten.")
+    state.project_store = AsyncMock()
+    state.project_store.create.return_value = _B
+    state.notion_retriever = AsyncMock()
+    state.agent = AsyncMock()
+    state.history = AsyncMock()
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test/ui/api/",
+        cookies=_auth_cookies(),
+        headers={**_csrf_headers(), "X-Workspace": "1"},
+    ) as client:
+        yield client, state
+
+
+class TestWorkspace:
+    async def test_missing_links_never_resolve_to_a_different_chat(self, workspace):
+        client, state = workspace
+        state.chat_store.list_for_user.return_value = [{"chat_id": "other", "project_id": None}]
+        state.chat_store.get.return_value = None
+        state.project_store.list_for_user.return_value = []
+        for path in ("/ui/chat?chat=old", "/ui/api/chat/history?chat=old", f"/ui/projects/{_A}"):
+            response = await client.get(f"http://test{path}")
+            assert response.status_code == 404
+        assert "/ui/projects" in response.text
+        state.history.get_recent.assert_not_awaited()
+        state.chat_store.create.assert_not_awaited()
+
+    async def test_grouping_and_selection(self):
+        request = _make_request()
+        state = request.app.state
+        state.project_store.list_for_user.return_value = [{"id": _A}, {"id": _B}]
+        chats = [
+            {"chat_id": str(i), "title": "Gleich", "project_id": pid} for i, pid in enumerate([_A, None, _A, "missing"])
+        ]
+        state.chat_store.list_for_user.return_value = chats
+        ctx = await _workspace_context(request, _TEST_USER, active_chat="2")
+        assert ctx["groups"] == {_A: [chats[0], chats[2]], _B: [], "": [chats[1]]}
+        assert ctx["chats"] == chats[:3]
+        assert ctx["current_chat"] == chats[2] and ctx["project"]["id"] == _A
+        state.chat_store.list_for_user.assert_awaited_once_with(1)
+        state.project_store.list_for_user.assert_awaited_once_with(1)
+
+    @pytest.mark.parametrize("path", ["chat", "chat/stream"])
+    @pytest.mark.parametrize("context,code", [(None, 404), ((_B, "Nicht verwenden"), 409), ((None, ""), 409)])
+    async def test_stale_send_stops_before_side_effects(self, workspace, path, context, code):
+        client, state = workspace
+        state.chat_store.send_context.return_value = context
+        response = await client.post(
+            path, data={"message": "Hallo", "chat": "old", "expected": _A, "notion_search": "true"}
+        )
+        assert response.status_code == code
+        state.chat_store.create.assert_not_awaited()
+        state.chat_store.maybe_set_title.assert_not_awaited()
+        state.notion_retriever.search.assert_not_awaited()
+        state.agent.process_event.assert_not_awaited()
+        state.agent.process_event_stream.assert_not_called()
+
+    @pytest.mark.parametrize("target", [{"chat": "old", "expected": _A}, {"project": _A, "chat": ""}])
+    async def test_send_uses_server_context(self, workspace, target):
+        client, state = workspace
+        events = []
+
+        async def stream(event):
+            events.append(event)
+            yield {"type": "done"}
+
+        state.agent.process_event_stream = stream
+        state.history.get_recent.return_value = [
+            {"role": "user", "content": "Hallo"},
+            {"role": "assistant", "content": "Hi"},
+        ]
+        response = await client.post("chat/stream", data={"message": "Hallo", **target})
+        chat = target["chat"] or "web-chat-new"
+        assert response.headers["X-Chat-ID"] == chat
+        assert json.loads(response.text.removeprefix("data: ")) == {"type": "done"}
+        assert len(events) == 1 and events[0]["from"] == chat
+        assert events[0]["metadata"]["project_instructions"] == "Kurz antworten."
+        if target["chat"]:
+            state.chat_store.create.assert_not_awaited()
+        else:
+            state.chat_store.create.assert_awaited_once_with(1, project_id=_A)
+
+    async def test_unpersisted_project_reply_is_not_complete(self, workspace):
+        client, state = workspace
+
+        async def stream(event):
+            yield {"type": "done"}
+
+        state.agent.process_event_stream = stream
+        state.history.get_recent.return_value = []
+        response = await client.post("chat/stream", data={"message": "Hallo", "project": _A})
+        assert response.headers["X-Chat-ID"] == "web-chat-new"
+        assert json.loads(response.text.removeprefix("data: "))["type"] == "error"
+
+    async def test_invalid_start(self, workspace):
+        client, state = workspace
+        for extra in [{"message": "  "}, {"message": "x" * 2001}, {"chat": "existing"}, {"expected": "none"}]:
+            response = await client.post("chat/stream", data={"message": "Hallo", "project": _A, **extra})
+            assert response.status_code == 400
+        state.chat_store.create.assert_not_awaited()
+        state.chat_store.create.side_effect = ProjectUnavailable
+        for endpoint in ["chat/stream", "chats"]:
+            assert (await client.post(endpoint, data={"message": "Hallo", "project": _A})).status_code == 404
+        state.agent.process_event_stream.assert_not_called()
+
+    @pytest.mark.parametrize("source,dest", [(_A, _B), (_B, _A), (_A, None), (None, _A)])
+    async def test_move_and_reverse(self, workspace, source, dest):
+        client, state = workspace
+        state.chat_store.get.return_value = {"project_id": source}
+        response = await client.post("chats/c/move", data={"project": dest or "", "expected": source or "none"})
+        assert response.status_code == 204 and "HX-Redirect" not in response.headers
+        state.chat_store.set_project.assert_awaited_once_with(1, "c", dest, expected=source or "none")
+
+    async def test_move_conflict(self, workspace):
+        client, state = workspace
+        path = "chats/c/move"
+        assert (await client.post(path, data={"project": "", "expected": "none"})).status_code == 409
+        state.project_store.get.return_value = None
+        assert (await client.post(path, data={"project": _B, "expected": _A})).status_code == 404
+        state.chat_store.set_project.assert_not_awaited()
+        state.chat_store.set_project.return_value = False
+        assert (await client.post(path, data={"project": "", "expected": _A})).status_code == 409
+
+    async def test_local_and_legacy_mutations(self, workspace):
+        client, state = workspace
+        assert (await client.post("projects", data={"name": "  "})).status_code == 400
+        response = await client.post("projects", data={"name": "Steuer"})
+        assert response.status_code == 204 and response.headers["X-Project-ID"] == _B
+        path = f"projects/{_B}/pin"
+        for _ in range(2):
+            assert (await client.post(path, data={"pinned": "true"})).status_code == 204
+            state.project_store.set_pinned.assert_awaited_with(1, _B, True)
+        assert (await client.post(path, data={"pinned": "toggle"})).status_code == 400
+        assert (await client.post(path, data={"pinned": "false"}, headers={"x-csrf-token": ""})).status_code == 403
+        assert (await client.patch("chats/c", data={"title": "Neu"})).status_code == 204
+        assert (await client.post("chats/c/archive")).status_code == 204
+        del client.headers["X-Workspace"]
+        response = await client.post("projects", data={"name": "Steuer"})
+        assert response.headers["HX-Redirect"] == f"/ui/projects/{_B}"
+        response = await client.post("chats")
+        assert response.headers["HX-Redirect"] == "/ui/chat?chat=web-chat-new"
+        state.chat_store.create.assert_awaited_once_with(1, project_id=None)
 
 
 class TestChatEndpoints:

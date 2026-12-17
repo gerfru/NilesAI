@@ -1,20 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Project routes: overview, detail, create/update/archive (Phase B)."""
 
-import logging
+from typing import Annotated
 
 from fastapi import Form, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from ._core import (
     _ensure_csrf_cookie,
+    _mutation_response,
     _require_auth_and_csrf,
     _require_auth_page,
+    _workspace_context,
     router,
     templates,
 )
 
-logger = logging.getLogger(__name__)
+
+def _validate_project(name: str, instructions: str) -> Response | None:
+    if not name.strip():
+        return PlainTextResponse("Bitte einen Projektnamen eingeben.", 400)
+    if len(name) > 120 or len(instructions) > 4000:
+        return PlainTextResponse("Name oder Projektanweisungen zu lang.", 400)
+    return None
 
 
 @router.get("/projects", response_class=HTMLResponse)
@@ -25,16 +33,11 @@ async def projects_page(request: Request) -> Response:
         return error
     assert user is not None
 
-    projects = await request.app.state.project_store.list_for_user(user["uid"])
+    context = await _workspace_context(request, user)
     response = templates.TemplateResponse(
         request,
         "projects.html",
-        {
-            "active_page": "projects",
-            "user": user,
-            "projects": projects,
-            "vikunja_url": request.app.state.settings.vikunja_public_url or "",
-        },
+        {**context, "active_page": "projects"},
     )
     _ensure_csrf_cookie(request, response)
     return response
@@ -48,20 +51,16 @@ async def project_detail_page(request: Request, project_id: str) -> Response:
         return error
     assert user is not None
 
-    project = await request.app.state.project_store.get(user["uid"], project_id)
-    if project is None:
-        return Response(status_code=404, headers={"HX-Redirect": "/ui/projects"})
-    chats = await request.app.state.chat_store.list_for_project(user["uid"], project_id)
+    context = await _workspace_context(request, user, project_id=project_id)
+    if context["project"] is None:
+        return HTMLResponse(
+            '<html lang="de"><main><h1>Projekt nicht gefunden.</h1><a href="/ui/projects">Alle Projekte</a></main></html>',
+            404,
+        )
     response = templates.TemplateResponse(
         request,
         "project_detail.html",
-        {
-            "active_page": "projects",
-            "user": user,
-            "project": project,
-            "chats": chats,
-            "vikunja_url": request.app.state.settings.vikunja_public_url or "",
-        },
+        {**context, "active_page": "projects", "chats": context["groups"][project_id]},
     )
     _ensure_csrf_cookie(request, response)
     return response
@@ -70,8 +69,8 @@ async def project_detail_page(request: Request, project_id: str) -> Response:
 @router.post("/api/projects", response_class=HTMLResponse)
 async def project_create(
     request: Request,
-    name: str = Form(...),
-    instructions: str = Form(default=""),
+    name: Annotated[str, Form()] = "",
+    instructions: Annotated[str, Form()] = "",
 ) -> Response:
     """Create a project and open its detail page."""
     user, error = await _require_auth_and_csrf(request)
@@ -79,19 +78,19 @@ async def project_create(
         return error
     assert user is not None
 
-    if len(name) > 120 or len(instructions) > 4000:
-        return Response(status_code=400, content="Name oder Instruktionen zu lang.")
+    if invalid := _validate_project(name, instructions):
+        return invalid
 
     project_id = await request.app.state.project_store.create(user["uid"], name, instructions)
-    return HTMLResponse("", headers={"HX-Redirect": f"/ui/projects/{project_id}"})
+    return _mutation_response(request, f"/ui/projects/{project_id}", **{"X-Project-ID": project_id})
 
 
 @router.patch("/api/projects/{project_id}", response_class=HTMLResponse)
 async def project_update(
     request: Request,
     project_id: str,
-    name: str = Form(...),
-    instructions: str = Form(default=""),
+    name: Annotated[str, Form()] = "",
+    instructions: Annotated[str, Form()] = "",
 ) -> Response:
     """Update a project's name + custom instructions."""
     user, error = await _require_auth_and_csrf(request)
@@ -99,13 +98,26 @@ async def project_update(
         return error
     assert user is not None
 
-    if len(name) > 120 or len(instructions) > 4000:
-        return Response(status_code=400, content="Name oder Instruktionen zu lang.")
+    if invalid := _validate_project(name, instructions):
+        return invalid
 
     updated = await request.app.state.project_store.update(user["uid"], project_id, name, instructions)
     if not updated:
-        return Response(status_code=404, content="Projekt nicht gefunden.")
-    return HTMLResponse("", headers={"HX-Redirect": f"/ui/projects/{project_id}"})
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
+    return _mutation_response(request, f"/ui/projects/{project_id}")
+
+
+@router.post("/api/projects/{project_id}/pin")
+async def project_pin(request: Request, project_id: str, pinned: Annotated[str, Form()] = "") -> Response:
+    user, error = await _require_auth_and_csrf(request)
+    if error:
+        return error
+    assert user is not None
+    if pinned not in ("true", "false"):
+        return PlainTextResponse("Ungültige Auswahl.", 400)
+    if not await request.app.state.project_store.set_pinned(user["uid"], project_id, pinned == "true"):
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
+    return _mutation_response(request, "/ui/projects")
 
 
 @router.post("/api/projects/{project_id}/archive", response_class=HTMLResponse)
@@ -116,5 +128,6 @@ async def project_archive(request: Request, project_id: str) -> Response:
         return error
     assert user is not None
 
-    await request.app.state.project_store.archive(user["uid"], project_id)
-    return HTMLResponse("", headers={"HX-Redirect": "/ui/projects"})
+    if not await request.app.state.project_store.archive(user["uid"], project_id):
+        return PlainTextResponse("Projekt nicht gefunden.", 404)
+    return _mutation_response(request, "/ui/projects")
