@@ -30,6 +30,7 @@ from .event_store import EventStore
 from .http_clients import HttpClients
 from .jobs.briefing import send_daily_briefing, send_weekly_briefing
 from .mcp.client import MCPManager
+from .chat_store import ChatStore
 from .memory.history import ConversationHistory
 from .memory.store import MemoryStore
 from .notion_store import NotionStore
@@ -69,6 +70,7 @@ class StartupContext:
     # Stores
     memory: MemoryStore
     history: ConversationHistory
+    chat_store: ChatStore
     user_store: UserStore
     wa_store: WhatsAppSessionStore
     vikunja_store: VikunjaCredentialStore
@@ -168,6 +170,7 @@ async def setup_stores(
     """Initialize all data stores, managers, and apply DB overrides."""
     memory = MemoryStore(pool)
     history = ConversationHistory(pool)
+    chat_store = ChatStore(pool)
     user_store = UserStore(pool)
     await user_store.initialize()
     wa_store = WhatsAppSessionStore(pool)
@@ -234,6 +237,7 @@ async def setup_stores(
         "settings": settings,
         "memory": memory,
         "history": history,
+        "chat_store": chat_store,
         "user_store": user_store,
         "wa_store": wa_store,
         "vikunja_store": vikunja_store,

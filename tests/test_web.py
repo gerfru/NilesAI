@@ -74,6 +74,7 @@ def _make_request(
     settings=None,
     agent=None,
     history=None,
+    chat_store=None,
     settings_store=None,
     settings_action=None,
     admin_action=None,
@@ -90,6 +91,15 @@ def _make_request(
     request.app.state.settings = settings or _make_settings()
     request.app.state.agent = agent or AsyncMock()
     request.app.state.history = history or AsyncMock()
+    if chat_store is None:
+        # Default: a single backfilled chat so _resolve_active_chat yields "web-user-1".
+        chat_store = AsyncMock()
+        chat_store.list_for_user.return_value = [
+            {"id": "00000000-0000-0000-0000-000000000001", "chat_id": "web-user-1", "title": "Chat", "updated_at": None}
+        ]
+        chat_store.get.return_value = None
+        chat_store.create.return_value = "web-chat-new"
+    request.app.state.chat_store = chat_store
     request.app.state.settings_store = settings_store or AsyncMock()
     request.app.state.settings_action = settings_action or AsyncMock()
     request.app.state.admin_action = admin_action or AsyncMock()
@@ -394,26 +404,27 @@ class TestChatEndpoints:
         body = response.body.decode()
         assert "Fehler" in body
 
-    async def test_chat_clear_calls_history_clear(self):
-        history = AsyncMock()
+    async def test_chat_clear_archives_chat(self):
+        chat_store = AsyncMock()
         request = _make_request(
             cookies=_auth_cookies(),
             headers=_csrf_headers(),
-            history=history,
+            chat_store=chat_store,
         )
 
-        await chat_clear(request)
+        response = await chat_clear(request, chat="web-user-1")
 
-        history.clear.assert_called_once_with("web-user-1")
+        chat_store.archive.assert_called_once_with(1, "web-user-1")
+        assert response.headers.get("HX-Redirect") == "/ui/chat"
 
     async def test_chat_clear_rejects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await chat_clear(request)
+        response = await chat_clear(request, chat="web-user-1")
         assert response.status_code == 401
 
     async def test_chat_clear_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await chat_clear(request)
+        response = await chat_clear(request, chat="web-user-1")
         assert response.status_code == 403
 
     async def test_chat_page_loads_history_paginated(self):
