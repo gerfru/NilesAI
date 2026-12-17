@@ -491,13 +491,15 @@ class TestSendBriefingReturnValue:
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_signal_channel(self):
+    @pytest.mark.parametrize("delivery,expected", [({"timestamp": "123"}, True), ({"error": "offline"}, False)])
+    async def test_signal_channel(self, delivery, expected):
         """send_daily_briefing sends via Signal when channel is signal."""
         from niles.jobs.briefing import send_daily_briefing
 
         briefing_gen = AsyncMock()
         briefing_gen.generate_daily = AsyncMock(return_value="Signal briefing")
         signal_action = AsyncMock()
+        signal_action.send_message.return_value = delivery
         settings = SimpleNamespace(
             briefing_channel="signal",
             signal_phone_number="+435000000000",
@@ -513,7 +515,7 @@ class TestSendBriefingReturnValue:
         )
 
         result = await send_daily_briefing(app_state)
-        assert result is True
+        assert result is expected
         signal_action.send_message.assert_called_once_with(to="+435000000000", text="Signal briefing")
 
     @pytest.mark.asyncio

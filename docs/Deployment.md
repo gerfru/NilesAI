@@ -327,6 +327,13 @@ The `docker-compose.yml` includes signal-cli-rest-api which bundles signal-cli (
 
 ### Setup
 
+The stack starts the internal Signal API without publishing a host port.
+The pinned multi-platform image selects ARM64 or AMD64 automatically.
+Keep the executable `/run` tmpfs owned by UID/GID 1000 for rootless s6.
+Before upgrading an existing installation, stop `signal_api` and back up
+`signal_cli_config` securely. Recreate the service with the same volume.
+An HTTP 200 from `/v1/about` confirms API availability, not a linked account.
+
 #### 1. Link Signal Account
 
 1. In Settings, click **Signal verbinden** (Connect Signal)
@@ -335,9 +342,16 @@ The `docker-compose.yml` includes signal-cli-rest-api which bundles signal-cli (
 4. Restart Niles manually to activate the listener. Disconnecting stops it immediately
    and keeps it disabled across restarts, even with a phone number in the environment.
 
+Use your existing account; no second SIM is required. Niles supports one account
+with a phone number. The account status checks the local API, not live delivery.
+Disconnecting in Niles does **not** revoke the device. On your phone, remove
+**niles** under **Signal > Settings > Linked Devices** to stop the gateway from
+receiving messages. Do not delete the volume to troubleshoot linking.
+
 ### Self-Chat ("Hey Niles")
 
-> **Known Limitation:** Self-chat via "Note to Self" does **not work** due to an upstream signal-cli bug ([#1930](https://github.com/AsamK/signal-cli/issues/1930)). As a linked device, signal-cli cannot parse SyncMessage envelopes for Note-to-Self -- the message text is lost. This affects all signal-cli versions up to and including v0.13.24. A fix has been committed to the [Turasa/libsignal-service-java](https://github.com/AsamK/signal-cli/issues/1930) fork but is not yet included in a release. Once a fixed signal-cli version is available, update the Docker image tag in `docker-compose.yml`.
+The bundled signal-cli includes the fix for [signal-cli #1930](https://github.com/AsamK/signal-cli/issues/1930).
+After linking and restarting Niles, send "Hey Niles, hallo" in **Note to Self** and check for one reply.
 
 Messages from **other Signal users** are stored in the local database. Niles does **not** auto-reply to incoming Signal messages -- the agent only responds when explicitly triggered via self-chat. Stored messages can be retrieved by the agent via `get_signal_messages` when the user asks about them.
 
@@ -346,9 +360,10 @@ Messages from **other Signal users** are stored in the local database. Niles doe
 | Problem | Solution |
 | ------- | -------- |
 | Signal card not visible | Signal activates automatically when `signal_api_url` is configured |
+| s6 exits with code 2 writing to `/run` | Check the `/run` tmpfs and UID/GID in Compose, then recreate `signal_api` without deleting its volume |
 | QR code not loading | Check if signal_api container is running: `docker ps` |
 | QR code disappears quickly | Keep Settings open until the number is saved, then restart Niles |
-| Connection lost | Re-link via Settings > Signal > Connect, then restart Niles |
+| Connection lost | Check the API and retry the account check first. If the device is no longer linked, reconnect via Settings and restart Niles |
 | Messages not arriving | Check WebSocket listener in logs: `docker logs niles_core` |
 
 ---
@@ -1148,7 +1163,6 @@ For the full stack, use the homelab-gateway wiring above.
 | -------- | ------- | ----------- |
 | `SIGNAL_API_URL` | `http://signal_api:8080` | signal-cli-rest-api endpoint (override only) |
 | `SIGNAL_PHONE_NUMBER` | -- | Signal phone number (e.g. `+435000000000`; usually auto-discovered) |
-| `FEATURE_SIGNAL` | `false` | Enable Signal integration (requires `signal` Docker profile) |
 | `FEATURE_SIGNAL_SEND_OTHERS` | `false` | May Niles send Signal to other people? |
 | `BRIEFING_CHANNEL` | `whatsapp` | Briefing delivery: whatsapp, signal, or both |
 
@@ -1208,7 +1222,7 @@ Contacts (CardDAV) and calendars (CalDAV) are configured via the **web UI** (Set
 | 11434 | Ollama API | HTTP (local only) |
 | 8000 | Niles Core (internal) | HTTP (proxy network) |
 | 8080 | Evolution API (internal) | HTTP (proxy network) |
-| 8080 | signal-cli-rest-api (internal, profile: signal) | HTTP (not directly accessible) |
+| 8080 | signal-cli-rest-api (internal) | HTTP (not directly accessible) |
 
 External HTTPS access is provided by homelab-gateway via subdomains (niles.example.local, whatsapp.example.local, vikunja.example.local).
 

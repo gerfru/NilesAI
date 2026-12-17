@@ -65,7 +65,10 @@ async def _send_via_signal(app_state: BriefingDelivery, message: str) -> bool:
         logger.info("Briefing: Signal nicht konfiguriert")
         return False
     try:
-        await signal_action.send_message(to=app_state.settings.signal_phone_number, text=message)
+        result = await signal_action.send_message(to=app_state.settings.signal_phone_number, text=message)
+        if "error" in result:
+            logger.warning("Signal API rejected briefing delivery")
+            return False
         logger.info("Briefing sent via Signal")
         return True
     except Exception:

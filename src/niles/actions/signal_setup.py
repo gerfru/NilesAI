@@ -2,13 +2,10 @@
 """Signal device setup and teardown for the Settings UI."""
 
 import asyncio
-import logging
 
 from ..config import Settings
 from ..settings_store import SettingsStore
 from .signal import SignalAction
-
-logger = logging.getLogger(__name__)
 
 
 class SignalSetupAction:
@@ -43,18 +40,19 @@ class SignalSetupAction:
 
         if self.disabled:
             return ctx
-        if current_settings.signal_phone_number:
-            ctx["signal_status"] = "connected"
-            ctx["signal_phone"] = current_settings.signal_phone_number
-            return ctx
-
-        if self._pending_phone:
-            ctx.update(signal_status="pending", signal_phone=self._pending_phone)
-            return ctx
-
-        # Auto-discover via signal-cli-rest-api
+        phone = current_settings.signal_phone_number or self._pending_phone
+        ctx["signal_phone"] = phone
         accounts = await self.signal_action.get_accounts()
-        if accounts:
+        if accounts is None:
+            ctx["signal_status"] = "unavailable"
+        elif phone:
+            if phone not in accounts:
+                ctx["signal_status"] = "missing"
+            else:
+                ctx["signal_status"] = "connected" if current_settings.signal_phone_number else "pending"
+        elif len(accounts) > 1:
+            ctx["signal_status"] = "ambiguous"
+        elif accounts:
             phone = accounts[0]
             await self.settings_store.set("signal_phone_number", phone)
             self._pending_phone = phone
@@ -68,27 +66,14 @@ class SignalSetupAction:
         await self.settings_store.delete("signal_disabled")
         self.disabled = False
 
-    async def stop_and_disconnect(self, settings: Settings) -> bool:
+    async def stop_and_disconnect(self, settings: Settings) -> None:
+        """Disable Niles locally. Device removal belongs to the primary Signal app."""
+        await self.settings_store.set_many({"signal_phone_number": "", "signal_disabled": "true"})
         if self.listener and not self.listener.done():
             self.listener.cancel()
             await asyncio.gather(self.listener, return_exceptions=True)
         self.listener = None
         self.disabled = True
-        phone = settings.signal_phone_number
         settings.signal_phone_number = ""
         self.signal_action.phone = ""
-        return await self.disconnect(phone)
-
-    async def disconnect(self, phone: str) -> bool:
-        """Disable locally even when the remote device cannot be unlinked."""
-        self._pending_phone = phone or self._pending_phone
-        await self.settings_store.set_many({"signal_phone_number": "", "signal_disabled": "true"})
-        number = self._pending_phone
         self._pending_phone = ""
-        if not number:
-            return True
-        try:
-            return await self.signal_action.unlink(number)
-        except (OSError, RuntimeError) as exc:
-            logger.warning("Signal unlink failed: %s", type(exc).__name__)
-            return False

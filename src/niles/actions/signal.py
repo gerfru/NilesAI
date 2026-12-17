@@ -2,13 +2,24 @@
 """Signal message sending and status via signal-cli-rest-api."""
 
 import logging
+from typing import Annotated
 
 import httpx
+from pydantic import BaseModel, Field, TypeAdapter
 
 from ..config import Settings
 from ..errors import sanitize_error
 
 logger = logging.getLogger(__name__)
+
+Phone = Annotated[str, Field(pattern=r"^\+[1-9][0-9]{1,14}$")]
+
+
+class _Account(BaseModel):
+    number: Phone
+
+
+_accounts = TypeAdapter(list[_Account | Phone])
 
 
 class SignalAction:
@@ -30,6 +41,8 @@ class SignalAction:
             to: Phone number with + prefix (e.g. "+435000000000")
             text: Message text
         """
+        if not self.phone:
+            return {"error": "Signal ist nicht verbunden"}
         url = f"{self.api_url}/v2/send"
         payload = {
             "message": text,
@@ -41,11 +54,11 @@ class SignalAction:
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as e:
-            logger.error("Failed to send Signal message to %s: %s", to, e)
+            logger.error("Failed to send Signal message: %s", type(e).__name__)
             return {"error": sanitize_error(e)}
 
     async def get_status(self) -> dict:
-        """Check signal-cli registration status via GET /v1/about."""
+        """Read API version and mode, not account registration."""
         url = f"{self.api_url}/v1/about"
         try:
             response = await self._client.get(url, timeout=10)
@@ -55,49 +68,17 @@ class SignalAction:
             logger.error("Failed to get Signal status: %s", e)
             return {"error": sanitize_error(e)}
 
-    async def get_accounts(self) -> list[str]:
-        """List registered/linked Signal account phone numbers.
-
-        Returns e.g. ["+435000000000"] or [] if none linked.
-        """
+    async def get_accounts(self) -> list[str] | None:
+        """Normalize 0.102 account objects and legacy strings; None means lookup failed."""
         url = f"{self.api_url}/v1/accounts"
         try:
             response = await self._client.get(url, timeout=10)
             response.raise_for_status()
-            data = response.json()
-            if isinstance(data, list):
-                return data
-            return []
+            accounts = _accounts.validate_json(response.content)
+            return [item if isinstance(item, str) else item.number for item in accounts]
         except (httpx.HTTPError, ValueError) as e:
-            logger.error("Failed to get Signal accounts: %s", e)
-            return []
-
-    async def unlink(self, phone: str = "") -> bool:
-        """Unlink this device from Signal.
-
-        Calls DELETE /v1/accounts/{number} on signal-cli-rest-api.
-        Returns True on success (including 404, which is expected for
-        linked/secondary devices where the endpoint may not apply).
-        """
-        number = phone or self.phone
-        if not number:
-            logger.warning("Cannot unlink Signal: no phone number")
-            return False
-        url = f"{self.api_url}/v1/accounts/{number}"
-        try:
-            response = await self._client.delete(url, timeout=30)
-            if response.status_code == 404:
-                logger.info(
-                    "Signal account %s: DELETE returned 404 (normal for linked devices)",
-                    number,
-                )
-                return True
-            response.raise_for_status()
-            logger.info("Signal account %s unlinked", number)
-            return True
-        except (httpx.HTTPError, ValueError) as e:
-            logger.error("Failed to unlink Signal account %s: %s", number, e)
-            return False
+            logger.error("Failed to get Signal accounts: %s", type(e).__name__)
+            return None
 
     async def get_qr_link(self, device_name: str = "niles") -> bytes | None:
         """Get QR code PNG for linking as a new device.

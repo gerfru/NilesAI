@@ -146,7 +146,7 @@ in CI (bandit, semgrep, pip-audit, Trivy, gitleaks, detect-secrets).
 | Embeddings | nomic-embed-text-v2-moe (Ollama, 768d) |
 | Database | PostgreSQL 15 · pgvector · Alembic |
 | WhatsApp | Evolution API v2.3.7 |
-| Signal | signal-cli-rest-api (v0.13.24) |
+| Signal | signal-cli-rest-api (0.102) |
 | Tasks | Vikunja 1.1.0 |
 | Knowledge Base | Notion API · pgvector RAG |
 | Web Search | Brave LLM Context API (optional, requires `BRAVE_SEARCH_API_KEY` when enabled) |
