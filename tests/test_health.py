@@ -1,5 +1,6 @@
 """Tests for the health endpoint."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import asyncpg
@@ -7,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from niles.main import app
-from niles.startup import expected_heads, setup_database
+from niles.startup import BackgroundJobs, expected_heads, setup_database
 
 
 def _make_mock_pool():
@@ -27,6 +28,49 @@ def _make_mock_pool():
 
 def _versions():
     return [{"version_num": version} for version in expected_heads()]
+
+
+async def test_background_jobs_finish_cleanup_and_reject_late_starts():
+    jobs = BackgroundJobs()
+    started = asyncio.Event()
+    finished = []
+
+    async def blocked(name):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            finished.append(name)
+
+    initial = jobs.start(blocked("initial"))
+    await started.wait()
+    started.clear()
+    scheduled = jobs.scheduled(blocked)
+    interval = asyncio.create_task(scheduled("interval"))
+    await started.wait()
+    await jobs.stop()
+    await jobs.stop()
+    assert initial.cancelled() and interval.cancelled()
+    assert sorted(finished) == ["initial", "interval"]
+    with pytest.raises(RuntimeError, match="shutting down"):
+        jobs.start(blocked("late"))
+    await asyncio.wait_for(scheduled("late"), timeout=1)
+
+
+def test_failed_start_releases_clients_before_pool():
+    pool = _make_mock_pool()
+    closed = []
+    pool.close.side_effect = lambda: closed.append("pool")
+    with (
+        patch("niles.startup.asyncpg.create_pool", AsyncMock(return_value=pool)),
+        patch("niles.startup.HttpClients.close_all", AsyncMock(side_effect=lambda: closed.append("clients"))),
+        patch("niles.startup.CardDAVSourceManager.initialize", AsyncMock(side_effect=RuntimeError("failed init"))),
+        pytest.raises(RuntimeError, match="failed init"),
+        TestClient(app),
+    ):
+        pytest.fail("Startup must fail before serving requests")
+    assert closed == ["clients", "pool"]
 
 
 @pytest.mark.parametrize("rows", [[], [{"version_num": "001"}], [*_versions(), {"version_num": "extra"}]])

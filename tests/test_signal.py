@@ -363,8 +363,10 @@ class TestEnsureSignalListener:
     async def test_starts_when_no_task(self):
         """Listener is started when no prior task exists."""
         from niles.sources.web._signal import _ensure_signal_listener
+        from niles.startup import BackgroundJobs
 
         app = MagicMock()
+        app.state.ctx.jobs = BackgroundJobs()
         app.state.signal_task = None
         app.state.shutdown_event = asyncio.Event()
 
@@ -384,8 +386,10 @@ class TestEnsureSignalListener:
     async def test_sentinel_prevents_duplicate(self):
         """Sentinel Future prevents a second caller from creating a duplicate task."""
         from niles.sources.web._signal import _ensure_signal_listener
+        from niles.startup import BackgroundJobs
 
         app = MagicMock()
+        app.state.ctx.jobs = BackgroundJobs()
         app.state.signal_task = None
         app.state.shutdown_event = asyncio.Event()
 
