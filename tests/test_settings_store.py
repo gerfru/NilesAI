@@ -187,13 +187,13 @@ class TestSettingsStoreEncryption:
 
     async def test_invalid_batch_writes_nothing(self, store, conn):
         with pytest.raises(ValueError):
-            await store.set_many({"feature_notion": True, "notion_token": "x" * 4097})
+            await store.enable_notion("x" * 4097)
         conn.execute.assert_not_awaited()
 
     async def test_batch_failure_propagates_to_transaction(self, store, conn):
         conn.execute.side_effect = [None, OSError("write failed")]
         with pytest.raises(OSError):
-            await store.set_many({"feature_notion": True, "notion_token": "value"})
+            await store.enable_notion("value")
         assert conn.transaction.return_value.__aexit__.await_args.args[0] is OSError
 
     async def test_set_does_not_encrypt_nonsensitive_key(self, store, conn):

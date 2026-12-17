@@ -26,6 +26,8 @@ async def _notion_status_ctx(request: Request) -> dict[str, Any]:
     connected = settings.feature_notion and bool(settings.notion_token)
     ctx: dict = {"connected": connected, "notion_error": None}
     if not connected:
+        stored = await request.app.state.settings_store.get_all()
+        ctx["notion_pending"] = bool(stored.get("feature_notion") and stored.get("notion_token"))
         return ctx
 
     # Mask token for display
@@ -76,7 +78,7 @@ async def notion_connect(
     request: Request,
     token: str = Form(...),
 ) -> Response:
-    """Test Notion connection, save token, and trigger initial sync."""
+    """Validate and persist the connection for the next startup."""
     _user, error = await _require_admin(request)
     if error:
         return error
@@ -89,13 +91,20 @@ async def notion_connect(
             {"connected": False, "notion_error": "Token darf nicht leer sein."},
         )
 
-    pool = request.app.state.pool
+    settings = request.app.state.settings
+    if settings.feature_notion and settings.notion_token:
+        ctx = await _notion_status_ctx(request)
+        ctx["notion_error"] = "Bitte zuerst die aktive Notion-Verbindung trennen."
+        return templates.TemplateResponse(request, "fragments/notion_status.html", ctx)
 
     # Test connection before persisting
     from ...sync.notion import NotionSync
 
-    test_sync = NotionSync(pool, token)
-    ok, message = await test_sync.test_connection()
+    test_sync = NotionSync(request.app.state.pool, token)
+    try:
+        ok, message = await test_sync.test_connection()
+    finally:
+        await test_sync.close()
     if not ok:
         return templates.TemplateResponse(
             request,
@@ -106,10 +115,9 @@ async def notion_connect(
     # Persist settings
     settings_store = request.app.state.settings_store
     try:
-        await settings_store.set("notion_token", token)
-        await settings_store.set("feature_notion", True)
-    except Exception:
-        logger.exception("Failed to persist Notion credentials")
+        await settings_store.enable_notion(token)
+    except (ValueError, OSError, RuntimeError) as exc:
+        logger.error("Failed to save Notion configuration: %s", type(exc).__name__)
         return templates.TemplateResponse(
             request,
             "fragments/notion_status.html",
@@ -119,106 +127,10 @@ async def notion_connect(
             },
         )
 
-    # Update settings
-    settings = request.app.state.settings
-    new_settings = apply_overrides(
-        settings,
-        {"notion_token": token, "feature_notion": True},
-    )
-    request.app.state.settings = new_settings
-
-    # Create sync/embed/retrieval instances (shared embedder for connection pooling)
-    from ...sync.notion_embeddings import NotionEmbeddingPipeline
-    from ...sync.notion_summarizer import NotionSummarizer
-    from ...sync.ollama_embedder import OllamaEmbedder
-    from ...actions.notion import NotionRetriever
-
-    # Wait for any in-flight sync, then close previous embedder/summarizer
-    async with _notion_sync_lock:
-        old_embedder = getattr(request.app.state, "ollama_embedder", None)
-        if old_embedder:
-            await old_embedder.close()
-        old_summarizer = getattr(request.app.state, "notion_summarizer", None)
-        if old_summarizer:
-            await old_summarizer.close()
-
-    ollama_embedder = OllamaEmbedder(
-        ollama_base_url=new_settings.llm_base_url,
-        model=new_settings.notion_embedding_model,
-    )
-    notion_summarizer = NotionSummarizer(
-        ollama_base_url=new_settings.llm_base_url,
-        model=new_settings.notion_summary_model or new_settings.llm_model,
-        max_input_chars=new_settings.notion_summary_max_input,
-        max_tokens=new_settings.notion_summary_max_tokens,
-    )
-    notion_sync = NotionSync(pool, token)
-    notion_embedder = NotionEmbeddingPipeline(
-        pool=pool,
-        embedder=ollama_embedder,
-        chunk_size=new_settings.notion_chunk_size,
-        chunk_overlap=new_settings.notion_chunk_overlap,
-        summarizer=notion_summarizer,
-    )
-    notion_retriever = NotionRetriever(
-        pool=pool,
-        embedder=ollama_embedder,
-        similarity_threshold=new_settings.notion_similarity_threshold,
-    )
-
-    request.app.state.ollama_embedder = ollama_embedder
-    request.app.state.notion_summarizer = notion_summarizer
-    request.app.state.notion_sync = notion_sync
-    request.app.state.notion_embedder = notion_embedder
-    request.app.state.notion_retriever = notion_retriever
-
-    # Wire retriever into agent + context builder (for tool filtering)
-    agent = getattr(request.app.state, "agent", None)
-    if agent:
-        agent.notion_retriever = notion_retriever
-        agent._ctx.notion_retriever = notion_retriever
-
-    # Register scheduler job (remove stale job first on reconnect)
-    scheduler = getattr(request.app.state, "scheduler", None)
-    if scheduler:
-        if scheduler.get_job("notion_sync"):
-            scheduler.remove_job("notion_sync")
-        if new_settings.notion_sync_interval > 0:
-
-            async def notion_sync_and_embed() -> None:
-                if _notion_sync_lock.locked():
-                    logger.info("Scheduled sync skipped (already running)")
-                    return
-                async with _notion_sync_lock:
-                    await notion_sync.sync_all()
-                    await notion_embedder.embed_pending()
-
-            scheduler.add_job(
-                notion_sync_and_embed,
-                "interval",
-                minutes=new_settings.notion_sync_interval,
-                id="notion_sync",
-                max_instances=1,
-                misfire_grace_time=600,
-            )
-            logger.info("Notion sync job registered via UI")
-
-    # Trigger initial sync in background
-    async def _initial_sync() -> None:
-        async with _notion_sync_lock:
-            try:
-                await notion_sync.sync_all()
-                await notion_embedder.embed_pending()
-            except Exception:
-                logger.exception("Initial Notion sync failed after connect")
-
-    asyncio.create_task(_initial_sync())
-
-    ctx = await _notion_status_ctx(request)
     return templates.TemplateResponse(
         request,
         "fragments/notion_status.html",
-        ctx,
+        {"connected": False, "notion_pending": True},
     )
 
 

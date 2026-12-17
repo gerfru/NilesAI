@@ -2,7 +2,12 @@
 <p class="text-sm text-red-500 dark:text-red-400 py-2 mb-2">{{ notion_error }}</p>
 {% endif %}
 
-{% if connected %}
+{% if notion_pending %}
+<p role="status">Notion gespeichert – Neustart erforderlich.</p>
+<button hx-post="/ui/api/notion/disconnect" hx-target="#notion-status-container"
+        hx-confirm="Aktivierung zurücknehmen und synchronisierte Notion-Daten löschen?"
+        class="text-sm text-red-600 dark:text-red-400">Aktivierung zurücknehmen</button>
+{% elif connected %}
 <div id="notion-connected">
     <div class="htmx-hide-on-request flex flex-col sm:flex-row sm:items-center sm:justify-between py-3 gap-2">
         <div class="flex items-start gap-3 flex-1 min-w-0">

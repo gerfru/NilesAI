@@ -373,6 +373,10 @@ notion_embeddings table     PostgreSQL + pgvector
 
 The sync module connects to Notion via Internal Integration Token and crawls the page hierarchy recursively.
 
+Connecting in Settings validates and saves the token without starting a second
+pipeline. Restart Niles manually to activate it. Disconnect an active workspace
+before connecting a different one; disconnecting clears the local Notion index.
+
 **Change detection:** MD5 hash of page content. Each synced page gets a `content_md5` in the `notion_pages` table. On re-sync, the hash is compared -- unchanged pages skip re-embedding.
 
 **Storage:** `notion_pages` table with columns:

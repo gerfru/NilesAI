@@ -179,6 +179,13 @@ class SettingsStore:
         """Save a setting override. Raises ValueError for invalid/non-editable keys."""
         await self.set_many({key: value})
 
+    async def enable_notion(self, token: str) -> None:
+        """Persist credentials and activation together, without leaking driver details."""
+        try:
+            await self.set_many({"notion_token": token, "feature_notion": True})
+        except (asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
+            raise RuntimeError("Could not save Notion settings") from exc
+
     async def set_many(self, values: dict[str, Any]) -> None:
         """Validate the whole change before persisting related overrides atomically."""
         encoded = [(key, self._encode(key, values[key])) for key in sorted(values)]
