@@ -1,11 +1,45 @@
 """Integration tests for ContactsAction (PostgreSQL)."""
 
+import asyncpg
 import pytest
 
 from niles.actions.contacts import ContactsAction
 from niles.contact_store import ContactStore
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
+
+class TestCardDAVWrites:
+    async def test_atomic_replacement_per_user(self, pool_in_tx, db_conn, seed_user):
+        other = await db_conn.fetchval(
+            "INSERT INTO users (email, display_name, auth_method) VALUES ('other@example.com', 'Other', 'password') "
+            "RETURNING id"
+        )
+        store = ContactStore(pool_in_tx)
+        contact = {
+            "full_name": "Original",
+            "first_name": "Original",
+            "last_name": "",
+            "email": "",
+            "cardav_uid": "shared-test-uid",
+            "cardav_url": "/test.vcf",
+            "phones": [("mobile", "123"), ("home", "123"), ("work", "456")],
+        }
+        for owner in (seed_user, other):
+            await store.upsert_with_phones(contact, user_id=owner, source_id=None)
+
+        broken = dict(contact, full_name="Changed", phones=[("mobile", "789"), ("work", None)])
+        with pytest.raises(asyncpg.NotNullViolationError):
+            await store.upsert_with_phones(broken, user_id=seed_user, source_id=None)
+
+        row = await store.find_contact_row("Original", user_id=seed_user)
+        assert row is not None
+        assert [p["number"] for p in await store.get_phones(row["id"])] == ["123", "456"]
+        await store.upsert_with_phones(dict(contact, phones=[]), user_id=seed_user, source_id=None)
+        assert not await store.get_phones(row["id"])
+        other_row = await store.find_contact_row("Original", user_id=other)
+        assert other_row is not None
+        assert len(await store.get_phones(other_row["id"])) == 2
 
 
 class TestFindContact:

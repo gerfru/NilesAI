@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Data-access for contacts (contacts + contact_phones tables).
 
-Owns the raw SQL the service layer used to run inline. CardDAV *sync writes*
-live in CardDAVSourceManager; this store covers the read/lookup + maintenance
-queries the agent/web layers need.
+Owns CardDAV contact writes and agent/web lookups.
 """
 
 import logging
@@ -15,10 +13,55 @@ logger = logging.getLogger(__name__)
 
 
 class ContactStore:
-    """Read/maintenance queries for contacts. Fails closed without a user_id."""
+    """Contact persistence and user-scoped lookups."""
 
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
+
+    async def upsert_with_phones(self, contact: Mapping, *, user_id: int | None, source_id: int | None) -> None:
+        """Replace one CardDAV contact and its phone snapshot atomically."""
+        phones: Sequence[tuple[str, str]] = contact["phones"]
+        async with self.pool.acquire() as conn, conn.transaction():
+            contact_id = await conn.fetchval(
+                """
+                INSERT INTO contacts (
+                    full_name, first_name, last_name, phone_primary, phone_mobile, phone_work,
+                    email, cardav_uid, cardav_url, user_id, source_id, updated_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+                ON CONFLICT (cardav_uid, COALESCE(user_id, -1)) DO UPDATE SET
+                    full_name = EXCLUDED.full_name,
+                    first_name = EXCLUDED.first_name,
+                    last_name = EXCLUDED.last_name,
+                    phone_primary = EXCLUDED.phone_primary,
+                    phone_mobile = EXCLUDED.phone_mobile,
+                    phone_work = EXCLUDED.phone_work,
+                    email = EXCLUDED.email,
+                    cardav_url = EXCLUDED.cardav_url,
+                    source_id = EXCLUDED.source_id,
+                    updated_at = NOW()
+                RETURNING id
+                """,
+                contact["full_name"],
+                contact["first_name"],
+                contact["last_name"],
+                next((n for t, n in phones if t == "home"), ""),
+                next((n for t, n in phones if t == "mobile"), ""),
+                next((n for t, n in phones if t == "work"), ""),
+                contact["email"],
+                contact["cardav_uid"],
+                contact["cardav_url"],
+                user_id,
+                source_id,
+            )
+            await conn.execute("DELETE FROM contact_phones WHERE contact_id = $1", contact_id)
+            if phones:
+                await conn.executemany(
+                    """
+                    INSERT INTO contact_phones (contact_id, type, number) VALUES ($1, $2, $3)
+                    ON CONFLICT (contact_id, number) DO NOTHING
+                    """,
+                    [(contact_id, kind, number) for kind, number in phones],
+                )
 
     async def count_and_last_sync(self, user_id: int | None = None) -> dict:
         """Return {cnt, last_sync}, optionally scoped to a user."""

@@ -61,7 +61,10 @@ END:VCARD"""
 
 @pytest.fixture
 def pool():
-    return AsyncMock()
+    pool = MagicMock()
+    conn = pool.acquire.return_value.__aenter__.return_value
+    conn.transaction = MagicMock()
+    return pool
 
 
 @pytest.fixture
@@ -178,23 +181,12 @@ class TestUpsertContact:
             "cardav_uid": "uid-123",
             "cardav_url": "/carddav/32/test.vcf",
         }
-        pool.fetchval.return_value = 42  # returned contact id
-
-        await sync._upsert_contact(contact)
-
-        # fetchval for RETURNING id
-        sql = pool.fetchval.call_args[0][0]
-        assert "ON CONFLICT (cardav_uid, COALESCE(user_id, -1)) DO UPDATE" in sql
-        assert "RETURNING id" in sql
-        args = pool.fetchval.call_args[0][1:]
-        assert "Test User" in args
-        assert "uid-123" in args
-
-        # DELETE old phones + INSERT for each phone
-        execute_calls = pool.execute.call_args_list
-        assert any("DELETE FROM contact_phones" in c[0][0] for c in execute_calls)
-        insert_calls = [c for c in execute_calls if "INSERT INTO contact_phones" in c[0][0]]
-        assert len(insert_calls) == 2
+        conn = pool.acquire.return_value.__aenter__.return_value
+        conn.fetchval.return_value = 42
+        await sync._contacts.upsert_with_phones(contact, user_id=7, source_id=8)
+        assert conn.fetchval.call_args.args[4:7] == ("+43 1 9999999", "+43 660 1234567", "")
+        assert conn.fetchval.call_args.args[-2:] == (7, 8)
+        assert conn.executemany.call_args.args[1] == [(42, kind, number) for kind, number in contact["phones"]]
 
 
 class TestSyncContacts:
@@ -208,13 +200,12 @@ class TestSyncContacts:
                 ],
             ) as mock_propfind,
             patch.object(sync, "_fetch_vcard", return_value=SAMPLE_VCARD_FULL),
-            patch.object(sync, "_upsert_contact") as mock_upsert,
         ):
             count = await sync.sync_contacts()
 
         assert count == 1
         mock_propfind.assert_called_once()
-        mock_upsert.assert_called_once()
+        pool.acquire.return_value.__aenter__.return_value.fetchval.assert_awaited_once()
 
     async def test_sync_skips_invalid_vcards(self, sync, pool):
         with (
@@ -234,12 +225,11 @@ class TestSyncContacts:
                     SAMPLE_VCARD_EMPTY,
                 ],
             ),
-            patch.object(sync, "_upsert_contact") as mock_upsert,
         ):
             count = await sync.sync_contacts()
 
         assert count == 1
-        mock_upsert.assert_called_once()
+        pool.acquire.return_value.__aenter__.return_value.fetchval.assert_awaited_once()
 
     async def test_sync_returns_zero_on_propfind_failure(self, sync):
         with patch.object(sync, "_propfind", side_effect=Exception("Network error")):
