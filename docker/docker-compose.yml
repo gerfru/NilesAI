@@ -184,7 +184,7 @@ services:
   # Langfuse (LLM Tracing, opt-in) — activate with: docker compose --profile langfuse up -d
   # Access: http://localhost:3000  |  Credentials: set via LANGFUSE_* env vars
   langfuse:
-    image: langfuse/langfuse:4.99.0@sha256:fe8515dcdbf7c3bc75ac5a48d644e76aad925f843c532cf30ffb381843896eed
+    image: langfuse/langfuse:4.100.0@sha256:b87a6179de6a955c4ce7b6f230e240b68ca0edcdb58abcaf064b321f7fc51b97
     container_name: niles_langfuse
     restart: unless-stopped
     security_opt:
