@@ -16,6 +16,28 @@ _TITLE_MAX_WORDS = 6
 _TITLE_MAX_CHARS = 60
 
 
+def _as_uuid(value: str | None) -> uuid.UUID | None:
+    """Parse a UUID string, returning None if missing or malformed."""
+    if not value:
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError, AttributeError:
+        return None
+
+
+def _row_to_chat(row: asyncpg.Record) -> ChatInfo:
+    return cast(
+        ChatInfo,
+        {
+            "id": str(row["id"]),
+            "chat_id": row["chat_id"],
+            "title": row["title"],
+            "updated_at": row["updated_at"],
+        },
+    )
+
+
 class ChatStore:
     """Manage named web-chat threads in PostgreSQL.
 
@@ -30,7 +52,7 @@ class ChatStore:
         self.pool = pool
 
     async def list_for_user(self, user_id: int) -> list[ChatInfo]:
-        """Return the user's active (non-archived) chats, newest activity first."""
+        """Return all the user's active chats, newest activity first (any project)."""
         rows = await self.pool.fetch(
             """
             SELECT id, chat_id, title, updated_at FROM chats
@@ -39,29 +61,57 @@ class ChatStore:
             """,
             user_id,
         )
-        return [
-            cast(
-                ChatInfo,
-                {
-                    "id": str(row["id"]),
-                    "chat_id": row["chat_id"],
-                    "title": row["title"],
-                    "updated_at": row["updated_at"],
-                },
-            )
-            for row in rows
-        ]
+        return [_row_to_chat(row) for row in rows]
 
-    async def create(self, user_id: int, title: str = _DEFAULT_TITLE) -> str:
-        """Create a new chat for the user. Returns its chat_id."""
+    async def list_unassigned(self, user_id: int) -> list[ChatInfo]:
+        """Return the user's active chats that are not in any project."""
+        rows = await self.pool.fetch(
+            """
+            SELECT id, chat_id, title, updated_at FROM chats
+            WHERE user_id = $1 AND archived_at IS NULL AND project_id IS NULL
+            ORDER BY updated_at DESC
+            """,
+            user_id,
+        )
+        return [_row_to_chat(row) for row in rows]
+
+    async def list_for_project(self, user_id: int, project_id: str) -> list[ChatInfo]:
+        """Return the user's active chats inside a given project."""
+        pid = _as_uuid(project_id)
+        if pid is None:
+            return []
+        rows = await self.pool.fetch(
+            """
+            SELECT id, chat_id, title, updated_at FROM chats
+            WHERE user_id = $1 AND archived_at IS NULL AND project_id = $2
+            ORDER BY updated_at DESC
+            """,
+            user_id,
+            pid,
+        )
+        return [_row_to_chat(row) for row in rows]
+
+    async def create(self, user_id: int, title: str = _DEFAULT_TITLE, project_id: str | None = None) -> str:
+        """Create a new chat for the user (optionally inside a project). Returns its chat_id."""
         chat_id = f"web-chat-{uuid.uuid4()}"
         await self.pool.execute(
-            "INSERT INTO chats (user_id, chat_id, title) VALUES ($1, $2, $3)",
+            "INSERT INTO chats (user_id, chat_id, title, project_id) VALUES ($1, $2, $3, $4)",
             user_id,
             chat_id,
             title,
+            _as_uuid(project_id),
         )
         return chat_id
+
+    async def set_project(self, user_id: int, chat_id: str, project_id: str | None) -> bool:
+        """Move a chat into a project (or out, when project_id is None). Ownership-enforced."""
+        result = await self.pool.execute(
+            "UPDATE chats SET project_id = $3 WHERE user_id = $1 AND chat_id = $2",
+            user_id,
+            chat_id,
+            _as_uuid(project_id),
+        )
+        return result != "UPDATE 0"
 
     async def get(self, user_id: int, chat_id: str) -> ChatInfo | None:
         """Return a chat if it exists, is active, and belongs to the user."""
@@ -75,15 +125,7 @@ class ChatStore:
         )
         if row is None:
             return None
-        return cast(
-            ChatInfo,
-            {
-                "id": str(row["id"]),
-                "chat_id": row["chat_id"],
-                "title": row["title"],
-                "updated_at": row["updated_at"],
-            },
-        )
+        return _row_to_chat(row)
 
     async def rename(self, user_id: int, chat_id: str, title: str) -> bool:
         """Rename a chat. Returns True if a row was updated (ownership enforced)."""

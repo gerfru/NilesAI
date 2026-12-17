@@ -220,6 +220,7 @@ async def chat_send(
     chat_store = request.app.state.chat_store
     chat_id = await _resolve_active_chat(chat_store, user, chat)
     await chat_store.maybe_set_title(user["uid"], chat_id, message)
+    project_instructions = await request.app.state.project_store.instructions_for_chat(chat_id)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     # ISO timestamp for client-side local-time formatting
@@ -228,7 +229,10 @@ async def chat_send(
         "type": "web",
         "from": chat_id,
         "content": message,
-        "metadata": {"web_search": request.app.state.settings.feature_search and web_search},
+        "metadata": {
+            "web_search": request.app.state.settings.feature_search and web_search,
+            "project_instructions": project_instructions,
+        },
     }
 
     try:
@@ -334,6 +338,7 @@ async def chat_stream(
     chat_store = request.app.state.chat_store
     chat_id = await _resolve_active_chat(chat_store, user, chat)
     await chat_store.maybe_set_title(user["uid"], chat_id, message)
+    project_instructions = await request.app.state.project_store.instructions_for_chat(chat_id)
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
     agent = request.app.state.agent
     event = {
@@ -344,6 +349,7 @@ async def chat_stream(
             "web_search": settings.feature_search and web_search,
             "notion_search": notion_search,
             "original_message": message,
+            "project_instructions": project_instructions,
         },
     }
 
@@ -390,16 +396,39 @@ async def chat_clear(request: Request, chat: str = Form(...)) -> Response:
 
 
 @router.post("/api/chats", response_class=HTMLResponse)
-async def chat_create(request: Request) -> Response:
-    """Create a new empty chat and switch to it."""
+async def chat_create(request: Request, project: str = Form(default="")) -> Response:
+    """Create a new empty chat (optionally inside a project) and switch to it."""
     user, error = await _require_auth_and_csrf(request)
     if error:
         return error
     assert user is not None
 
     chat_store = request.app.state.chat_store
-    chat_id = await chat_store.create(user["uid"])
+    # Only honor project assignment when the project belongs to the user.
+    project_id = None
+    if project:
+        owned = await request.app.state.project_store.get(user["uid"], project)
+        project_id = owned["id"] if owned else None
+    chat_id = await chat_store.create(user["uid"], project_id=project_id)
     return HTMLResponse("", headers={"HX-Redirect": f"/ui/chat?chat={chat_id}"})
+
+
+@router.post("/api/chats/{chat_id}/move", response_class=HTMLResponse)
+async def chat_move(request: Request, chat_id: str, project: str = Form(default="")) -> Response:
+    """Move a chat into a project (or out, when project is empty)."""
+    user, error = await _require_auth_and_csrf(request)
+    if error:
+        return error
+    assert user is not None
+
+    project_id = None
+    if project:
+        owned = await request.app.state.project_store.get(user["uid"], project)
+        if owned is None:
+            return Response(status_code=404, content="Projekt nicht gefunden.")
+        project_id = owned["id"]
+    await request.app.state.chat_store.set_project(user["uid"], chat_id, project_id)
+    return HTMLResponse("", headers={"HX-Redirect": "/ui/chat?chat=" + chat_id})
 
 
 def _render_chat_list(request: Request, user: dict, chats: list, active_chat: str) -> Response:

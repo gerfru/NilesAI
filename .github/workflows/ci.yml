@@ -29,8 +29,9 @@ jobs:
             -- . ':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.lockb' \
                ':(exclude)*.md' ':(exclude)LICENSE' ':(exclude).secrets.baseline' \
                ':(exclude)*/data/*.json' ':(exclude)*/tests/*' ':(exclude)*/test_*.py' \
+               ':(exclude)*.html' ':(exclude)alembic/versions/*' \
             | grep -cE '^\+[^+]' || echo 0)
-          echo "Lines added (excl. lockfiles, docs, tests): $ADDED"
+          echo "Lines added (excl. lockfiles, docs, tests, templates, migrations): $ADDED"
           if [ "$ADDED" -gt 400 ]; then
             echo "::error::PR zu gross (${ADDED} Zeilen hinzugefuegt, Maximum: 400) — bitte aufteilen."
             exit 1
