@@ -150,6 +150,34 @@ async function handleChatSubmit(form) {
     else body.set("expected", project || "none");
     let accepted = false;
     let completed = false;
+    const savedMessage = message;
+    const beforeStream = starting ? [...document.querySelectorAll("[data-before-stream]")] : [];
+
+    /* Optimistic echo: move the message into the conversation and clear the
+       input immediately so sending feels instant. Rolled back via rollback()
+       if the server rejects the send (e.g. the active target changed). */
+    messagesEl.querySelector(".chat-empty")?.remove();
+    if (starting) {
+        messagesEl.hidden = false;
+        beforeStream.forEach(el => el.hidden = true);
+    }
+    const userBubble = createUserBubble(message);
+    messagesEl.appendChild(userBubble);
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    function rollback() {
+        userBubble.remove();
+        if (starting) {
+            messagesEl.hidden = true;
+            beforeStream.forEach(el => el.hidden = false);
+        }
+        if (!input.value) {
+            input.value = savedMessage;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+    }
+
     input.readOnly = true;
     chatStreaming = true;
     chatAbortController = new AbortController();
@@ -170,6 +198,7 @@ async function handleChatSubmit(form) {
         });
 
         if (response.status === 404 || response.status === 409) {
+            rollback();
             error.textContent = "Das Ziel hat sich geändert. Die Nachricht wurde nicht gesendet. ";
             const choose = document.createElement("button");
             choose.type = "button";
@@ -181,6 +210,7 @@ async function handleChatSubmit(form) {
             return;
         }
         if (!response.ok || !response.headers.get("Content-Type")?.includes("text/event-stream")) {
+            rollback();
             error.textContent = "Senden nicht bestätigt. Bitte prüfe die Anmeldung und den Verlauf.";
             return;
         }
@@ -190,13 +220,7 @@ async function handleChatSubmit(form) {
             const id = response.headers.get("X-Chat-ID");
             if (!id) throw new Error("Missing chat ID");
             form.elements.chat.value = id;
-            messagesEl.hidden = false;
-            document.querySelectorAll("[data-before-stream]").forEach(el => el.hidden = true);
         }
-        messagesEl.querySelector(".chat-empty")?.remove();
-        messagesEl.appendChild(createUserBubble(message));
-        input.value = "";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
         scrollChat();
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -267,7 +291,10 @@ async function handleChatSubmit(form) {
         else document.dispatchEvent(new Event("workspace:sent"));
     } catch (err) {
         error.textContent = "Verbindung unterbrochen. Bitte prüfe vor dem erneuten Senden den Verlauf. ";
-        if (!input.value) {
+        if (!accepted) {
+            /* Server never confirmed the send — undo the optimistic echo. */
+            rollback();
+        } else if (!input.value) {
             input.value = message;
             input.dispatchEvent(new Event("input", { bubbles: true }));
         }
