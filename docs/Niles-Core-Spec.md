@@ -31,7 +31,7 @@ Niles is a local, private AI butler on a Mac Mini M4. It receives events from va
 | signal-cli-rest-api | 8080 | Not exposed | Signal gateway (optional) |
 | Langfuse >= 4.59.0 | 3000 | `127.0.0.1:3000` | LLM tracing (optional, profile `langfuse`, Python SDK v5) |
 
-**Network architecture:** All Docker services communicate internally via HTTP on `niles_network`. External access through homelab-gateway (Caddy reverse proxy on `proxy` network, HTTPS with self-signed certs, subdomain-based routing). PostgreSQL and internal service ports are not exposed. signal-cli-rest-api runs as a Docker service alongside other containers (activated via `feature_signal` in Settings UI).
+**Network architecture:** All Docker services communicate internally via HTTP on `niles_network`. External access through homelab-gateway (Caddy reverse proxy on `proxy` network, HTTPS with self-signed certs, subdomain-based routing). PostgreSQL and internal service ports are not exposed. The Signal API runs alongside other containers; account linking is separate.
 
 **Database:** `evolution_db`, user `evolution`, password via `EVOLUTION_POSTGRES_PASSWORD`. Vikunja uses its own database `vikunja_db` (one-time: `CREATE DATABASE vikunja_db OWNER evolution;`). Signal messages are stored in `signal_messages` table (same database).
 
@@ -768,14 +768,14 @@ async def _handle_envelope(app_state, data: dict): ...
 **Message handling (`_handle_envelope`):**
 
 - `dataMessage` (incoming from others): Store in `signal_messages`, no trigger check, no auto-reply
-- `syncMessage.sentMessage` (self-chat): Store, check echo guard, check trigger, agent call + reply
+- `syncMessage.sentMessage`: Store direct messages with a known destination. Only trigger the agent if both sender and destination match the active number and the message is not an echo.
 - Empty envelopes: Ignored
 
 **Echo-loop guard:** Text-based (truncated to 200 chars as key, monotonic timestamp, 10s TTL). Different from WhatsApp's message-ID-based guard because signal-cli-rest-api does not provide message IDs for sent messages.
 
 **Self-chat trigger:** Shared with WhatsApp via `sources/triggers.py`. Trigger phrases: "Hey Niles", "Hi Niles", "Hallo Niles", "Niles" (case-insensitive, word-boundary). Self-chat `chat_id`: `signal-self-{number}`.
 
-> **Known Limitation:** Self-chat via "Note to Self" does not work due to an upstream signal-cli bug ([#1930](https://github.com/AsamK/signal-cli/issues/1930)). As a linked device, signal-cli cannot parse SyncMessage envelopes -- the message text is lost (`syncMessage: {}` or `InvalidMessageStructureException`). Affects all versions up to v0.13.24. The self-chat code path is implemented and tested but cannot be exercised until a fixed signal-cli release is available.
+The bundled signal-cli includes the fix for [signal-cli #1930](https://github.com/AsamK/signal-cli/issues/1930). Verify self-chat separately from API health after linking.
 
 **Activation:** QR-code linking saves the discovered number. Restart Niles manually to start the listener. Disconnect stops the listener immediately and disables discovery until linking is requested again.
 
@@ -786,13 +786,13 @@ class SignalAction:
     def __init__(self, config: Settings): ...
     async def send_message(self, to: str, text: str) -> dict
     async def get_status(self) -> dict
-    async def get_accounts(self) -> list[str]
+    async def get_accounts(self) -> list[str] | None
     async def get_qr_link(self, device_name: str = "niles") -> bytes | None
 ```
 
 - `send_message`: `POST /v2/send` to signal-cli-rest-api. Timeout 30s. No API key needed (signal-cli-rest-api has no auth).
-- `get_status`: `GET /v1/about` -- registration status.
-- `get_accounts`: `GET /v1/accounts` -- lists registered/linked phone numbers. Used for auto-discovery after QR linking.
+- `get_status`: `GET /v1/about` -- API version and mode, not registration status.
+- `get_accounts`: `GET /v1/accounts` -- normalize account objects and legacy strings to phone numbers. `None` means lookup failed, `[]` means no accounts. Auto-discover only a single unambiguous account.
 - `get_qr_link`: `GET /v1/qrcodelink` -- returns QR code PNG for device linking.
 
 Phone format: `+43660...` (international with `+` prefix, Signal convention).
@@ -1472,7 +1472,7 @@ Multi-stage build (Builder → gws-downloader → Runtime):
 | `niles_evolution_postgres` | `pgvector/pgvector:pg15` | niles_network | PostgreSQL (pgvector for Notion RAG) |
 | `niles_evolution_api` | `evoapicloud/evolution-api:v2.3.7` | niles_network, proxy | WhatsApp gateway |
 | `vikunja` | `vikunja/vikunja:1.1.0` | niles_network, proxy | Todo/task management |
-| `niles_signal_api` | `bbernhard/signal-cli-rest-api:1771797934-ci` | niles_network | Signal gateway (signal-cli v0.13.24) |
+| `niles_signal_api` | `bbernhard/signal-cli-rest-api:0.102` | niles_network | Signal gateway (signal-cli v0.14.10) |
 | `niles_langfuse` | `langfuse/langfuse:4.59.0` (digest-pinned) | niles_network | LLM tracing (opt-in, profile `langfuse`, Python SDK v5) |
 
 HTTPS termination is handled by `gateway-caddy` in the separate [homelab-gateway](../../homelab-gateway) repo.
@@ -1527,7 +1527,7 @@ All containers on bridge network `niles_network` (internal) + `proxy` (external,
 | LLM Inference | Ollama (native on host) | local |
 | WebSocket Client | websockets | >= 14.0 |
 | WhatsApp Gateway | Evolution API | v2.3.7 |
-| Signal Gateway | signal-cli-rest-api | 1771797934-ci (signal-cli v0.13.24) |
+| Signal Gateway | signal-cli-rest-api | 0.102 (signal-cli v0.14.10) |
 | HTML Extraction | trafilatura | >= 2.0.0 |
 | Search MCP | niles.mcp.search (built-in) | — |
 | Search Engine | Brave LLM Context API | LLM Context v1 |

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from niles.actions.signal import SignalAction
@@ -89,58 +90,38 @@ class TestSignalAction:
         assert result == b"\x89PNG..."
 
     @pytest.mark.asyncio
-    async def test_unlink_success(self):
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            ([{"number": "+43123", "aci": None}], ["+43123"]),
+            (["+43123"], ["+43123"]),
+            ([], []),
+            ([{"number": "", "aci": "unknown"}], None),
+            ({"error": "unavailable"}, None),
+        ],
+    )
+    async def test_account_formats(self, payload, expected):
         action = self._make_action()
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-
-        action._client = AsyncMock()
-        action._client.delete = AsyncMock(return_value=mock_response)
-        action.phone = "+435000000000"
-
-        result = await action.unlink()
-
-        assert result is True
-        action._client.delete.assert_called_once()
-        call_args = action._client.delete.call_args
-        assert "+435000000000" in call_args[0][0]
+        response = httpx.Response(200, json=payload, request=httpx.Request("GET", action.api_url))
+        action._client.get = AsyncMock(return_value=response)
+        assert await action.get_accounts() == expected
+        await action.close()
 
     @pytest.mark.asyncio
-    async def test_unlink_no_phone(self):
+    async def test_no_send_without_active_phone(self):
         action = self._make_action()
         action.phone = ""
-
-        result = await action.unlink()
-
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_unlink_404_treated_as_success(self):
-        """404 is expected for linked/secondary devices — should return True."""
-        action = self._make_action()
-        mock_response = MagicMock()
-        mock_response.status_code = 404
-
-        action._client = AsyncMock()
-        action._client.delete = AsyncMock(return_value=mock_response)
-        action.phone = "+435000000000"
-
-        result = await action.unlink()
-
-        assert result is True
+        action._client.post = AsyncMock()
+        assert "error" in await action.send_message("+43123", "test")
+        action._client.post.assert_not_called()
+        await action.close()
 
     @pytest.mark.asyncio
-    async def test_unlink_error(self):
+    async def test_network_failure_is_not_empty_account_list(self):
         action = self._make_action()
-        import httpx
-
-        action._client = AsyncMock()
-        action._client.delete = AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
-        action.phone = "+435000000000"
-
-        result = await action.unlink()
-
-        assert result is False
+        action._client.get = AsyncMock(side_effect=httpx.ConnectError("offline"))
+        assert await action.get_accounts() is None
+        await action.close()
 
 
 # --- Echo-loop guard tests ---
@@ -199,7 +180,8 @@ class TestHandleEnvelope:
         app_state.agent.process_event.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_self_chat_with_trigger_processes(self, app_state):
+    @pytest.mark.parametrize("destination", ["destinationNumber", "destination"])
+    async def test_self_chat_with_trigger_processes(self, app_state, destination):
         """Self-chat with trigger phrase calls the agent."""
         _echo_guard._cache.clear()
         app_state.agent.process_event = AsyncMock(return_value="Agent reply")
@@ -209,7 +191,7 @@ class TestHandleEnvelope:
                 "syncMessage": {
                     "sentMessage": {
                         "message": "Hey Niles, was steht an?",
-                        "destination": "+435000000000",
+                        destination: "+435000000000",
                     }
                 },
             }
@@ -225,8 +207,26 @@ class TestHandleEnvelope:
         assert event["type"] == "signal"
         assert "signal-self-" in event["from"]
         # Should send reply
-        app_state.signal_action.send_message.assert_called_once()
+        app_state.signal_action.send_message.assert_awaited_once_with(to="+435000000000", text="Agent reply")
         _echo_guard._cache.clear()
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {},
+            {"destinationNumber": "+43123"},
+            {"destinationNumber": "+43123", "destination": "+435000000000"},
+            {"destinationNumber": "+435000000000", "groupInfo": {}},
+        ],
+    )
+    async def test_only_direct_notes_trigger(self, app_state, fields):
+        sent = {"message": "Hey Niles, hallo", **fields}
+        envelope = {"sourceNumber": "+435000000000", "syncMessage": {"sentMessage": sent}}
+        await _handle_envelope(app_state, {"envelope": envelope})
+        app_state.agent.process_event.assert_not_awaited()
+        app_state.signal_action.send_message.assert_not_awaited()
+        if fields.get("destinationNumber") == "+43123":
+            app_state.signal_store.store.assert_awaited_once_with(phone="+43123", text=sent["message"], from_me=True)
 
     @pytest.mark.asyncio
     async def test_self_chat_without_trigger_ignored(self, app_state):

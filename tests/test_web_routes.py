@@ -417,6 +417,26 @@ class TestSignalRoutes:
         assert r.app.state.signal_setup_action.listener is None
         r.app.state.signal_setup_action.get_status.assert_awaited_once()
 
+    async def test_link_poll_preserves_qr_until_discovery(self):
+        r = _admin()
+        r.query_params = {"linking": "1"}
+        setup = r.app.state.signal_setup_action
+        setup.get_status.return_value = {"signal_status": "disconnected", "signal_phone": ""}
+        resp = await signal_status(r, r.auth, r.app.state.settings, setup)
+        assert resp.status_code == 204
+        setup.get_status.return_value = {"signal_status": "pending", "signal_phone": "+43123"}
+        resp = await signal_status(r, r.auth, r.app.state.settings, setup)
+        assert "Neustart erforderlich" in resp.body.decode()
+
+    async def test_signal_outage_still_allows_local_disconnect(self):
+        r = _admin()
+        setup = r.app.state.signal_setup_action
+        setup.get_status.return_value = {"signal_status": "unavailable", "signal_phone": "+43123"}
+        resp = await signal_status(r, r.auth, r.app.state.settings, setup)
+        assert "Erneut prüfen" in resp.body.decode()
+        assert "/signal/disconnect" in resp.body.decode()
+        assert "/signal/link" not in resp.body.decode()
+
     async def test_qrcode_no_action(self):
         r = _admin()
         r.app.state.signal_action = None
@@ -451,6 +471,8 @@ class TestSignalRoutes:
         r = _admin()
         resp = await signal_disconnect(r, r.auth, r.app.state.settings, r.app.state.signal_setup_action)
         assert resp.status_code == 200
+        assert "Verknüpfte Geräte" in resp.body.decode()
+        assert "Signal verbinden" in resp.body.decode()
         r.app.state.signal_setup_action.stop_and_disconnect.assert_awaited_once_with(r.app.state.settings)
 
 

@@ -3,6 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock
 
+import pytest
 
 from niles.actions.signal_setup import SignalSetupAction
 from niles.config import Settings
@@ -36,11 +37,26 @@ class TestGetStatus:
     async def test_known_phone_returns_connected(self):
         settings = _make_settings(signal_phone_number="+435000000000")
         action = _make_action()
+        action.signal_action.get_accounts.return_value = [settings.signal_phone_number]
 
         ctx = await action.get_status(settings)
 
         assert ctx["signal_status"] == "connected"
         assert ctx["signal_phone"] == "+435000000000"
+
+    @pytest.mark.parametrize("accounts,status", [(None, "unavailable"), ([], "missing"), (["+43234"], "missing")])
+    async def test_saved_number_requires_confirmation(self, accounts, status):
+        action = _make_action()
+        action.signal_action.get_accounts.return_value = accounts
+        ctx = await action.get_status(_make_settings(signal_phone_number="+43123"))
+        assert ctx["signal_status"] == status
+        action.settings_store.set.assert_not_called()
+
+    async def test_ambiguous_accounts_not_auto_selected(self):
+        action = _make_action()
+        action.signal_action.get_accounts.return_value = ["+43123", "+43234"]
+        assert (await action.get_status(_make_settings()))["signal_status"] == "ambiguous"
+        action.settings_store.set.assert_not_called()
 
     async def test_disabled_returns_disconnected_no_discovery(self):
         settings = _make_settings()
@@ -67,10 +83,9 @@ class TestGetStatus:
         assert ctx["signal_status"] == "pending"
         assert settings.signal_phone_number == ""
         assert (await action.get_status(settings))["signal_status"] == "pending"
-        sa.get_accounts.assert_awaited_once()
         store.set.assert_awaited_once_with("signal_phone_number", "+435000000000")
-        await action.disconnect("")
-        sa.unlink.assert_awaited_once_with("+435000000000")
+        await action.stop_and_disconnect(settings)
+        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
 
     async def test_empty_accounts_returns_disconnected(self):
         settings = _make_settings()
@@ -91,9 +106,8 @@ class TestGetStatus:
         ctx = await action.get_status(settings)
         assert ctx["signal_status"] == "pending"
 
-        # Already known — no discovery
         known = _make_settings(signal_phone_number="+43123")
-        ctx2 = await _make_action().get_status(known)
+        ctx2 = await _make_action(signal_action=sa).get_status(known)
         assert ctx2["signal_status"] == "connected"
 
 
@@ -131,42 +145,17 @@ class TestDisconnect:
         await action.enable_linking()
         assert not action.disabled
 
-    async def test_unlinks_and_clears_db(self):
-        sa = AsyncMock()
-        store = AsyncMock()
-        action = _make_action(signal_action=sa, settings_store=store)
-
-        await action.disconnect("+435000000000")
-
-        sa.unlink.assert_awaited_once_with("+435000000000")
-        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
-
-    async def test_empty_phone_skips_unlink(self):
-        sa = AsyncMock()
-        store = AsyncMock()
-        action = _make_action(signal_action=sa, settings_store=store)
-
-        await action.disconnect("")
-
-        sa.unlink.assert_not_awaited()
-        # DB cleanup still happens
-        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})
+    async def test_failed_persistence_does_not_claim_disconnect(self):
+        action = _make_action()
+        action.settings_store.set_many.side_effect = OSError("offline")
+        settings = _make_settings(signal_phone_number="+43123")
+        with pytest.raises(OSError):
+            await action.stop_and_disconnect(settings)
+        assert not action.disabled
+        assert settings.signal_phone_number == "+43123"
 
     async def test_disabled_overrides_known_phone(self):
         action = _make_action()
         action.disabled = True
         ctx = await action.get_status(_make_settings(signal_phone_number="+43123"))
         assert ctx["signal_status"] == "disconnected"
-
-    async def test_db_cleanup_runs_even_if_unlink_fails(self):
-        sa = AsyncMock()
-        sa.unlink.side_effect = RuntimeError("network error")
-        store = AsyncMock()
-        action = _make_action(signal_action=sa, settings_store=store)
-
-        assert not await action.disconnect("+43123")
-
-        # unlink was attempted
-        sa.unlink.assert_awaited_once_with("+43123")
-        # DB cleanup still happened despite the error
-        store.set_many.assert_awaited_once_with({"signal_phone_number": "", "signal_disabled": "true"})

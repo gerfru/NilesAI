@@ -149,15 +149,16 @@ services:
       - gateway-vikunja
     restart: unless-stopped
 
-  # Signal (signal-cli-rest-api) — activate via Settings UI (feature_signal)
-  # CI build with signal-cli v0.13.24 + aarch64 native libs
-  # Note-to-Self self-chat bug NOT yet fixed (upstream signal-cli #1930)
+  # Signal (signal-cli-rest-api) — link the account via Settings
   signal_api:
     container_name: niles_signal_api
-    image: bbernhard/signal-cli-rest-api@sha256:2636c9bff946368c31199033b166fde4a00cfd3d285ba144cf38140d03af92d4  # 1771797934-ci
+    image: bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # Rootless s6 needs writable, executable runtime storage for signal-api.
+    tmpfs:
+      - /run:exec,size=64m,uid=1000,gid=1000,mode=0755
     environment:
       - MODE=json-rpc
     volumes:

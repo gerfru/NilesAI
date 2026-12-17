@@ -42,7 +42,9 @@ async def signal_status(
         signal_disabled = signal_setup.disabled
         ctx = await signal_setup.get_status(settings)
     if linking and not signal_disabled and ctx["signal_status"] == "disconnected":
-        ctx["signal_status"] = "connecting"
+        # Keep the original QR code instead of starting a new link on every poll.
+        return Response(status_code=204)
+    ctx["disabled"] = signal_disabled
 
     return templates.TemplateResponse(request, "fragments/signal_status.html", ctx)
 
@@ -61,7 +63,7 @@ async def signal_qrcode(request: Request, auth: SessionDep, signal_action: Signa
     if not png_bytes:
         return Response(status_code=502, content=b"QR code not available")
 
-    return Response(content=png_bytes, media_type="image/png")
+    return Response(content=png_bytes, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/signal/link", response_class=HTMLResponse)
@@ -87,7 +89,7 @@ async def signal_link(request: Request, auth: SessionDep, signal_setup: SignalSe
 async def signal_disconnect(
     request: Request, auth: SessionDep, settings: ActiveSettings, signal_setup: SignalSetup
 ) -> Response:
-    """Unlink Signal device, stop listener, clear phone number."""
+    """Disable Signal locally and explain how to remove the device."""
     _user, error = await _require_admin(request, auth)
     if error:
         return error
@@ -95,12 +97,12 @@ async def signal_disconnect(
     if not signal_setup:
         return Response(status_code=404)
     async with signal_setup.lock:
-        unlinked = await signal_setup.stop_and_disconnect(settings)
+        await signal_setup.stop_and_disconnect(settings)
 
-    logger.info("Signal disconnected")
+    logger.info("Signal disabled locally")
 
     return templates.TemplateResponse(
         request,
         "fragments/signal_status.html",
-        {"signal_status": "disconnected", "signal_phone": "", "unlink_failed": not unlinked},
+        {"signal_status": "disconnected", "signal_phone": "", "disabled": True},
     )

@@ -45,7 +45,7 @@ async def signal_listener(
     while not shutdown_event.is_set():
         try:
             async with websockets.connect(ws_url) as ws:
-                logger.info("Signal WebSocket connected: %s", ws_url)
+                logger.info("Signal WebSocket connected")
                 backoff = 5  # reset on success
                 async for raw in ws:
                     if shutdown_event.is_set():
@@ -62,7 +62,7 @@ async def signal_listener(
         except Exception as exc:
             logger.warning(
                 "Signal WebSocket disconnected: %s (reconnect in %ds)",
-                exc,
+                type(exc).__name__,
                 backoff,
             )
             try:
@@ -75,16 +75,12 @@ async def signal_listener(
 
 async def _handle_envelope(app_state: Any, data: dict) -> None:
     """Process a single Signal WebSocket envelope."""
-    # signal-cli sends exceptions for Note-to-Self messages (linked device bug)
     if "exception" in data:
-        logger.debug(
-            "Signal envelope exception (ignored): %s",
-            data["exception"].get("message", ""),
-        )
+        logger.warning("Signal API reported an envelope exception")
         return
 
     envelope = data.get("envelope", {})
-    source = envelope.get("source", "")  # sender phone ("+43660...")
+    source = envelope.get("sourceNumber") or envelope.get("source") or ""
     data_msg = envelope.get("dataMessage")
     sync_msg = envelope.get("syncMessage")
 
@@ -114,7 +110,9 @@ async def _handle_envelope(app_state: Any, data: dict) -> None:
         return
 
     # Store outgoing message
-    dest = sent.get("destination", own_phone)
+    dest = sent.get("destinationNumber") or sent.get("destination")
+    if not dest or sent.get("groupInfo") is not None:
+        return
     logger.info("Signal self-chat message stored (dest=%s, %d chars)", redact_phone(dest), len(text))
     await signal_store.store(phone=dest, text=text, from_me=True)
 
@@ -123,7 +121,7 @@ async def _handle_envelope(app_state: Any, data: dict) -> None:
         return
 
     # Trigger check — only process self-chat with trigger phrase
-    if not is_niles_trigger(text):
+    if not own_phone or source != own_phone or dest != own_phone or not is_niles_trigger(text):
         return
 
     clean_text = strip_trigger(text)

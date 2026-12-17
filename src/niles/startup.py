@@ -488,7 +488,7 @@ async def setup_mcp_and_actions(
             settings_store=stores["settings_store"],
             disabled=stores["overrides"].get("signal_disabled") == "true",
         )
-        logger.info("Signal integration enabled (%s)", settings.signal_phone_number)
+        logger.info("Signal API configured")
 
     # Agent
     agent = NilesAgent(

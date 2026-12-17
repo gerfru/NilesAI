@@ -27,8 +27,10 @@ async def signal_action(signal_available):
 class TestSignalReadOperations:
     async def test_get_status(self, signal_action):
         result = await signal_action.get_status()
-        assert isinstance(result, dict)
+        assert result.get("mode") == "json-rpc"
+        assert result.get("version")
 
     async def test_get_accounts(self, signal_action):
         accounts = await signal_action.get_accounts()
-        assert isinstance(accounts, list)
+        if not accounts or SIGNAL_PHONE not in accounts:
+            pytest.fail("Configured Signal account not found")

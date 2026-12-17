@@ -1,17 +1,26 @@
-{% if unlink_failed %}
-<p role="alert">Signal lokal deaktiviert. Bitte das verknüpfte Gerät in Signal manuell entfernen.</p>
+{% if disabled %}
+<p role="status">Signal lokal deaktiviert. Entferne „niles“ am Smartphone unter Signal → Einstellungen → Verknüpfte Geräte.</p>
 {% endif %}
 {% if signal_status in ("connected", "pending") %}
 <div class="flex items-center gap-3 py-2">
     <span class="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
-        {% if signal_status == "pending" %}Gespeichert – Neustart erforderlich{% else %}Verbunden{% endif %}{% if signal_phone %} ({{ signal_phone }}){% endif %}
+        {% if signal_status == "pending" %}Gespeichert – Neustart erforderlich{% else %}Konto in der Signal-API gefunden{% endif %}{% if signal_phone %} ({{ signal_phone }}){% endif %}
     </span>
 </div>
+{% elif signal_status in ("unavailable", "missing", "ambiguous") %}
+<p role="alert" class="text-sm py-2">
+    {% if signal_status == "unavailable" %}Signal-Konten konnten nicht abgerufen werden. Prüfe die Signal-API.
+    {% elif signal_status == "missing" %}Die gespeicherte Nummer fehlt in der Signal-API. Prüfe die verknüpften Geräte.
+    {% else %}Mehrere Signal-Konten gefunden. Konfiguriere SIGNAL_PHONE_NUMBER und starte Niles neu.{% endif %}
+</p>
+<button type="button" hx-get="/ui/api/signal/status" hx-target="#signal-container" class="text-sm underline">Erneut prüfen</button>
+{% endif %}
+{% if signal_phone %}
 <form hx-post="/ui/api/signal/disconnect"
       hx-target="#signal-container"
       hx-swap="innerHTML"
-      hx-confirm="Signal wirklich trennen? Das Geraet wird abgemeldet."
+      hx-confirm="Signal in Niles deaktivieren? Das Gerät bleibt verknüpft, bis du es am Smartphone entfernst."
       class="mt-2">
     <button type="submit"
             class="px-4 py-2 text-sm text-red-500 dark:text-red-400 border border-red-500 dark:border-red-400 rounded-lg bg-transparent hover:bg-red-50 dark:hover:bg-zinc-700 cursor-pointer transition-colors duration-150">Trennen</button>
@@ -26,13 +35,14 @@
     <img src="/ui/api/signal/qrcode" alt="Signal QR-Code" class="rounded-lg border border-zinc-200 dark:border-zinc-600" width="256" height="256">
 </div>
 <p class="text-xs text-zinc-500 dark:text-zinc-400 text-center mt-2">Oeffne Signal &gt; Einstellungen &gt; Verknuepfte Geraete &gt; Neues Geraet hinzufuegen</p>
+<button type="button" hx-post="/ui/api/signal/link" hx-target="#signal-container" class="text-sm underline">Neuen QR-Code laden</button>
 <div hx-get="/ui/api/signal/status?linking=1"
      hx-target="#signal-container"
      hx-swap="innerHTML"
      hx-trigger="every 3s">
 </div>
 
-{% else %}
+{% elif signal_status == "disconnected" %}
 <div class="flex items-center gap-2 py-2 text-sm text-zinc-500 dark:text-zinc-400">
     <span class="w-2.5 h-2.5 rounded-full bg-zinc-400 dark:bg-zinc-500 shrink-0"></span>
     Nicht verbunden
