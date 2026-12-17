@@ -21,12 +21,13 @@ class TestProjectStore:
 
     async def test_list_for_user_scopes_and_counts(self, store, pool):
         pool.fetch.return_value = [
-            {"id": _PID, "name": "Steuer", "instructions": "x", "updated_at": None, "chat_count": 3},
+            {"id": _PID, "name": "Steuer", "instructions": "x", "updated_at": None, "chat_count": 3, "is_pinned": True},
         ]
         result = await store.list_for_user(_UID)
         assert len(result) == 1
         assert result[0]["name"] == "Steuer"
         assert result[0]["chat_count"] == 3
+        assert result[0]["is_pinned"]
         assert pool.fetch.call_args[0][1] == _UID
         assert "archived_at IS NULL" in pool.fetch.call_args[0][0]
 
@@ -53,6 +54,7 @@ class TestProjectStore:
         pool.fetchrow.return_value = {
             "id": _PID,
             "name": "Steuer",
+            "is_pinned": False,
             "instructions": "x",
             "updated_at": None,
             "chat_count": 0,
@@ -60,6 +62,12 @@ class TestProjectStore:
         result = await store.get(_UID, _PID)
         assert result is not None
         assert result["id"] == _PID
+
+    async def test_pin_invalid_or_unavailable(self, store, pool):
+        assert not await store.set_pinned(1, "bad", True)
+        pool.execute.assert_not_awaited()
+        pool.execute.return_value = "UPDATE 0"
+        assert not await store.set_pinned(2, _PID, True)
 
     async def test_update_rejects_invalid_uuid(self, store, pool):
         assert await store.update(_UID, "bad", "n", "i") is False

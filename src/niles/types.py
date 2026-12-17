@@ -144,6 +144,7 @@ class ChatInfo(TypedDict):
 
     id: str  # UUID
     chat_id: str  # key used in conversations.chat_id
+    project_id: str | None
     title: str
     updated_at: Any  # datetime
 
@@ -155,6 +156,7 @@ class ProjectInfo(TypedDict):
     name: str
     instructions: str
     chat_count: int
+    is_pinned: bool
     updated_at: Any  # datetime
 
 
