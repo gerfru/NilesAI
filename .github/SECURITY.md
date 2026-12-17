@@ -1,13 +1,44 @@
 # Security Policy
 
+## Reporting a Vulnerability
+
+Please **do not** open a public GitHub issue for security vulnerabilities.
+
+Report vulnerabilities privately via [GitHub's private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) (Security → Report a vulnerability) or contact the repository owner directly.
+
+Include a description, potential impact, steps to reproduce and affected versions.
+I aim to acknowledge reports within 7 days and publish a fix within 30 days for confirmed vulnerabilities.
+There is no bug bounty program.
+
+## Supported Versions
+
+| Version | Supported |
+| ------- | --------- |
+| 0.x     | ✅        |
+
 ## Scope
 
-Niles ist ein selbst gehosteter AI Butler auf einem Mac Mini.
-Alle Daten bleiben lokal — kein Cloud-Upload fuer Kernfunktionalitaet.
+Niles is a self-hosted AI butler designed to run locally on a Mac Mini.
+Core functionality keeps data on your server without cloud uploads.
 
-## Security-Scanning im SDLC
+In scope: authentication, session management, data access controls, injection vulnerabilities, credential handling.
 
-| Schicht | Tool | Trigger |
+Out of scope: denial-of-service attacks on self-hosted instances, issues requiring physical access to the server.
+
+## Security Design
+
+- Passwords hashed with Argon2id
+- CSRF protection on all state-changing routes
+- SQL injection prevented via parameterized queries (asyncpg)
+- CSP with per-request nonces (`'strict-dynamic'`)
+- Session cookies: `httpOnly`, `secure`, `SameSite=Lax`
+- Per-user credentials encrypted with Fernet (AES-128-CBC + HMAC)
+- Rate limiting on authentication endpoints
+- No-delete policy — data is never silently removed
+
+## Security Scanning
+
+| Layer | Tool | Trigger |
 |---------|------|---------|
 | Secret-Scan | gitleaks | Pre-commit + CI |
 | Secret-Baseline | detect-secrets | Pre-commit |
@@ -17,15 +48,8 @@ Alle Daten bleiben lokal — kein Cloud-Upload fuer Kernfunktionalitaet.
 | Image-Scan | trivy (CRITICAL+HIGH) | CI |
 | SBOM | CycloneDX (syft) | CI |
 
-## GitHub-natives Secret Scanning
+## GitHub Secret Scanning
 
-GitHub Advanced Security (Secret Scanning, Code Scanning) ist auf dem Free-Plan fuer
-private Repositories nicht verfuegbar (dokumentierte Ausnahme).
-
-Ersatz: gitleaks (Pre-commit + CI) + detect-secrets (Pre-commit-Baseline).
-
-## Sicherheitsluecken melden
-
-Schwachstellen bitte **nicht** als oeffentliches GitHub Issue melden.
-Stattdessen: GitHub → Security → "Report a vulnerability" (Private Disclosure) oder direkt an den Repository-Owner.
-Kein Bug-Bounty-Programm; Meldungen werden zeitnah beantwortet.
+GitHub Advanced Security (secret scanning and code scanning) is unavailable for
+private repositories on the Free plan. As a documented exception, this project
+uses gitleaks (pre-commit and CI) and detect-secrets (pre-commit baseline).

@@ -72,17 +72,22 @@ mv tailwindcss-macos-arm64 tailwindcss
 
 ```bash
 # One-time build:
-./tailwindcss --minify -i src/niles/static/css/input.css -o src/niles/static/css/style.css
+./tailwindcss -c config/tailwind.config.js --minify -i src/niles/static/css/input.css -o src/niles/static/css/style.css
 
 # Watch mode (on template changes):
-./tailwindcss --watch -i src/niles/static/css/input.css -o src/niles/static/css/style.css
+./tailwindcss -c config/tailwind.config.js --watch -i src/niles/static/css/input.css -o src/niles/static/css/style.css
 ```
 
 ### Docker Build
 
 The Dockerfile automatically downloads Tailwind CLI and builds CSS (`python urllib.request.urlretrieve`). When changing templates or `input.css`, the Docker image must be rebuilt -- or `style.css` built locally and provided via volume mount.
 
-**Configuration:** `tailwind.config.js` in the project root defines content paths and dark mode (`class`).
+**Configuration:** `config/tailwind.config.js` defines content paths and dark mode (`class`).
+
+## Local secret scanning
+
+Pre-commit and CI select the project configuration automatically. For a manual
+scan from the repository root, run `gitleaks git --redact --config config/security/gitleaks.toml`.
 
 ---
 
