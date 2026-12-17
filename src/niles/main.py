@@ -159,7 +159,7 @@ async def _start(
     actions = await setup_mcp_and_actions(settings, stores, sched["calendar_action"], pool, resources)
 
     # Notion RAG pipeline
-    notion = await setup_notion_rag(pool, settings, actions["agent"], sched["scheduler"], jobs, resources)
+    notion = await setup_notion_rag(pool, settings, actions["agent"], sched["scheduler"], resources)
 
     # Wire app.state for route handlers
     app.state.settings = settings
@@ -190,11 +190,7 @@ async def _start(
     app.state.signal_setup_action = actions["signal_setup_action"]
     app.state.http_clients = stores["http_clients"]
     app.state.notion_store = stores["notion_store"]
-    app.state.notion_sync = notion["notion_sync"]
-    app.state.notion_embedder = notion["notion_embedder"]
     app.state.notion_retriever = notion["notion_retriever"]
-    app.state.ollama_embedder = notion["ollama_embedder"]
-    app.state.notion_summarizer = notion["notion_summarizer"]
 
     # Cache signal_disabled flag from DB overrides (avoids DB query on
     # every 3s HTMX poll in signal_status endpoint).
@@ -243,11 +239,8 @@ async def _start(
         calendar_action=sched["calendar_action"],
         briefing_generator=sched["briefing_generator"],
         agent=actions["agent"],
-        notion_sync=notion["notion_sync"],
-        notion_embedder=notion["notion_embedder"],
+        notion_jobs=notion["notion_jobs"],
         notion_retriever=notion["notion_retriever"],
-        ollama_embedder=notion["ollama_embedder"],
-        notion_summarizer=notion["notion_summarizer"],
         scheduler=sched["scheduler"],
         jobs=jobs,
         signal_task=signal_task,

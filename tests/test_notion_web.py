@@ -1,10 +1,12 @@
 """Tests for Notion web routes (sources/web/_notion.py)."""
 
 import asyncio
+from contextlib import AsyncExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from itsdangerous import URLSafeTimedSerializer
 
+from niles.actions.notion_jobs import NotionJobs
 from niles.config import Settings
 from niles.sources.web import (
     CSRF_COOKIE_NAME,
@@ -58,8 +60,6 @@ def _make_request(
     notion_sync=None,
     notion_embedder=None,
     notion_retriever=None,
-    ollama_embedder=None,
-    notion_summarizer=None,
 ):
     """Build a mock Request with app.state for Notion tests."""
     request = MagicMock()
@@ -75,11 +75,10 @@ def _make_request(
     request.app.state.agent = agent or AsyncMock()
     request.app.state.scheduler = scheduler
     request.app.state.notion_store = notion_store or AsyncMock()
-    request.app.state.notion_sync = notion_sync
-    request.app.state.notion_embedder = notion_embedder
+    request.app.state.ctx.notion_jobs = (
+        NotionJobs(notion_sync, notion_embedder, AsyncExitStack()) if notion_sync else None
+    )
     request.app.state.notion_retriever = notion_retriever
-    request.app.state.ollama_embedder = ollama_embedder
-    request.app.state.notion_summarizer = notion_summarizer
     request.client.host = "127.0.0.1"
     request.url.scheme = "http"
     return request
@@ -234,6 +233,39 @@ class TestNotionConnect:
 
 
 class TestNotionDisconnect:
+    async def test_disconnect_drains_sync_before_clearing(self):
+        events = []
+        started = asyncio.Event()
+
+        async def blocked():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)
+                events.append("stopped")
+
+        sync = AsyncMock()
+        sync.sync_all.side_effect = blocked
+        pipeline = AsyncMock()
+        clients = AsyncExitStack()
+        clients.callback(events.append, "closed")
+        jobs = NotionJobs(sync, pipeline, clients)
+        request = _make_request(cookies=_auth_cookies(), headers=_csrf_headers(), agent=MagicMock())
+        request.app.state.ctx.notion_jobs = jobs
+        request.app.state.notion_store.clear_all.side_effect = lambda: events.append("cleared")
+        assert jobs.start()
+        assert not jobs.start(reembed=True)
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await jobs.scheduled()
+        await notion_disconnect(request)
+        await jobs.close()
+        assert not jobs.start()
+        assert events == ["stopped", "closed", "cleared"]
+        sync.sync_all.assert_awaited_once()
+        pipeline.embed_pending.assert_not_awaited()
+        pipeline.force_reembed.assert_not_awaited()
+
     async def test_disconnect_clears_data(self):
         settings_store = AsyncMock()
         notion_store = AsyncMock()
@@ -249,16 +281,15 @@ class TestNotionDisconnect:
             notion_store=notion_store,
             agent=agent,
             scheduler=scheduler,
-            ollama_embedder=AsyncMock(),
-            notion_summarizer=AsyncMock(),
+            settings=_make_settings(feature_notion=True, notion_token="existing"),
         )
 
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
             await notion_disconnect(request)
 
-        # Should delete settings
-        assert settings_store.delete.call_count == 2
+        settings_store.set_many.assert_awaited_once_with({"notion_token": "", "feature_notion": False})
+        assert not request.app.state.settings.feature_notion
 
         # Should remove scheduler job
         scheduler.remove_job.assert_called_once_with("notion_sync")
@@ -266,11 +297,10 @@ class TestNotionDisconnect:
         # Should clear via notion_store
         notion_store.clear_all.assert_awaited_once()
 
-        # Should set agent.notion_retriever = None
-        assert agent.notion_retriever is None
+        agent.set_notion_retriever.assert_called_once_with(None)
 
         # Should set app.state to None
-        assert request.app.state.notion_sync is None
+        assert request.app.state.ctx.notion_jobs is None
         assert request.app.state.notion_retriever is None
 
 

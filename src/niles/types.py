@@ -35,10 +35,6 @@ if TYPE_CHECKING:
     from niles.sync.caldav import CalDAVSync
     from niles.sync.carddav_manager import CardDAVSourceManager
     from niles.sync.manager import CalendarSourceManager
-    from niles.sync.notion import NotionSync
-    from niles.sync.notion_embeddings import NotionEmbeddingPipeline
-    from niles.sync.notion_summarizer import NotionSummarizer
-    from niles.sync.ollama_embedder import OllamaEmbedder
     from niles.user_store import UserStore
     from niles.actions.notion import NotionRetriever
     from niles.vikunja_provisioning import VikunjaProvisioner
@@ -198,9 +194,5 @@ class AppState(Protocol):
     signal_disabled: bool
     shutdown_event: asyncio.Event
     signal_task: asyncio.Task[None] | None
-    notion_sync: NotionSync | None
-    notion_embedder: NotionEmbeddingPipeline | None
     notion_retriever: NotionRetriever | None
     notion_store: NotionStore | None
-    ollama_embedder: OllamaEmbedder | None
-    notion_summarizer: NotionSummarizer | None
