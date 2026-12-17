@@ -292,7 +292,7 @@ async def setup_stores(
     caldav_sync = None
     if settings.caldav_url:
         caldav_sync = CalDAVSync(
-            pool=pool,
+            events=event_store,
             caldav_url=settings.caldav_url,
             auth=httpx.BasicAuth(settings.caldav_user, settings.caldav_password),
             timezone=settings.timezone,
@@ -302,7 +302,7 @@ async def setup_stores(
 
     # Calendar Source Manager
     calendar_manager = CalendarSourceManager(
-        pool,
+        event_store,
         settings,
         client=http_clients.general,
         encryptor=encryptor,
@@ -365,12 +365,12 @@ async def setup_scheduler(
         )
 
     # Calendar source sync
-    calendar_sources = await calendar_manager.get_sources()
+    calendar_source_count = await stores["event_store"].source_count()
     calendar_action = None
-    if settings.caldav_url or calendar_sources:
+    if settings.caldav_url or calendar_source_count:
         calendar_action = CalendarAction(stores["event_store"], timezone=settings.timezone)
 
-    if calendar_sources:
+    if calendar_source_count:
         scheduler.add_job(
             jobs.scheduled(calendar_manager.sync_all),
             "cron",
@@ -383,7 +383,7 @@ async def setup_scheduler(
         jobs.start(calendar_manager.sync_all())
         logger.info(
             "Calendar source sync scheduled (daily at 03:20), %d source(s)",
-            len(calendar_sources),
+            calendar_source_count,
         )
 
     # Briefing Generator

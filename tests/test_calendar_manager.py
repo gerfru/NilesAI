@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from niles.config import Settings
+from niles.event_store import EventStore
 from niles.sync.manager import CalendarSourceManager, _split_vevents
 
 
@@ -29,7 +30,7 @@ def pool():
 
 @pytest.fixture
 def manager(pool, settings):
-    return CalendarSourceManager(pool, settings, client=AsyncMock())
+    return CalendarSourceManager(EventStore(pool), settings, client=AsyncMock())
 
 
 class TestSplitVevents:
@@ -107,6 +108,12 @@ class TestAddSource:
                 url="https://example.com/cal.ics",
                 source_type="ftp",
             )
+
+    @patch("niles.sync.manager.is_private_host", return_value=False)
+    async def test_duplicate_source_keeps_user_message(self, _private, manager, pool):
+        pool.fetchrow.return_value = None
+        with pytest.raises(ValueError, match="Diese Quelle existiert bereits"):
+            await manager.add_source("Duplicate", "https://example.com/cal.ics", user_id=1)
 
     async def test_inserts_and_returns_row(self, manager, pool):
         mock_row = {
@@ -446,7 +453,7 @@ class TestMigrateEnvSource:
             caldav_user="",
             caldav_password="",
         )
-        mgr = CalendarSourceManager(pool, settings, client=AsyncMock())
+        mgr = CalendarSourceManager(EventStore(pool), settings, client=AsyncMock())
         pool.fetchval.return_value = 0
 
         await mgr._migrate_env_source()
