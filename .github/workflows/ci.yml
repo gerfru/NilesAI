@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
@@ -21,18 +22,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - name: Fail if PR adds more than 400 lines
+      - name: Check PR size (400 added lines)
+        shell: bash
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Temporary: remove with the final architecture cleanup PR.
+          WARN_ONLY: >-
+            ${{ github.event.pull_request.head.repo.full_name == github.repository
+                && startsWith(github.head_ref, 'feature/arch-')
+                && contains(github.event.pull_request.labels.*.name, 'arch-refactor') }}
         run: |
-          ADDED=$(git diff "origin/$BASE_REF"...HEAD \
+          ADDED=$(git diff "$BASE_SHA...$HEAD_SHA" \
             -- . ':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.lockb' \
                ':(exclude)*.md' ':(exclude)LICENSE' ':(exclude).secrets.baseline' \
                ':(exclude)*/data/*.json' ':(exclude)*/tests/*' ':(exclude)*/test_*.py' \
                ':(exclude)*.html' ':(exclude)alembic/versions/*' \
-            | grep -cE '^\+[^+]' || echo 0)
+            | awk '/^\+[^+]/ {n++} END {print n+0}')
           echo "Lines added (excl. lockfiles, docs, tests, templates, migrations): $ADDED"
           if [ "$ADDED" -gt 400 ]; then
+            if [ "$WARN_ONLY" = "true" ]; then
+              echo "::warning::Architektur-Refactoring: ${ADDED} hinzugefügte Zeilen (reguläres Maximum: 400)."
+              exit 0
+            fi
             echo "::error::PR zu gross (${ADDED} Zeilen hinzugefuegt, Maximum: 400) — bitte aufteilen."
             exit 1
           fi
