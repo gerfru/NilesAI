@@ -18,7 +18,6 @@ from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
-import asyncpg
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, Security
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -38,6 +37,7 @@ from .sources.web import router as web_router
 from .sources.whatsapp import router as whatsapp_router
 from .startup import (
     StartupContext,
+    schema_error,
     setup_database,
     setup_encryptor,
     setup_mcp_and_actions,
@@ -479,27 +479,10 @@ async def health() -> dict[str, str]:
 @app.get("/ready", response_model=None)
 async def readiness() -> JSONResponse | dict[str, str]:
     """Readiness probe: checks DB connectivity and migration status."""
-    pool = app.state.pool
-    errors: list[str] = []
-
-    try:
-        await pool.fetchval("SELECT 1")
-    except asyncpg.PostgresError as exc:
-        logger.debug("Readiness probe DB check failed: %s", exc)
-        errors.append("db: unreachable")
-
-    try:
-        version = await pool.fetchval("SELECT version_num FROM alembic_version LIMIT 1")
-        if version is None:
-            errors.append("alembic: no version found")
-    except asyncpg.PostgresError as exc:
-        logger.debug("Readiness probe alembic check failed: %s", exc)
-        errors.append("alembic: unreachable")
-
-    if errors:
+    if error := await schema_error(app.state.ctx.pool):
         return JSONResponse(
             status_code=503,
-            content={"status": "not_ready", "errors": errors},
+            content={"status": "not_ready", "errors": [error]},
         )
 
     return {"status": "ready"}
