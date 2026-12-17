@@ -26,6 +26,7 @@ from . import (  # noqa: F401, E402
     _contacts,
     _legal,
     _notion,
+    _projects,
     _settings,
     _signal,
     _vikunja,
@@ -70,6 +71,14 @@ from ._notion import (  # noqa: F401, E402
     notion_sync_trigger,
 )
 from ._legal import legal_page  # noqa: F401, E402
+from ._projects import (  # noqa: F401, E402
+    project_archive,
+    project_create,
+    project_detail_page,
+    project_update,
+    projects_page,
+)
+from ._chat import chat_create, chat_move  # noqa: F401, E402
 from ._contacts import (  # noqa: F401, E402
     contacts_connect,
     contacts_disconnect,

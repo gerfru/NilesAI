@@ -31,6 +31,7 @@ from .http_clients import HttpClients
 from .jobs.briefing import send_daily_briefing, send_weekly_briefing
 from .mcp.client import MCPManager
 from .chat_store import ChatStore
+from .project_store import ProjectStore
 from .memory.history import ConversationHistory
 from .memory.store import MemoryStore
 from .notion_store import NotionStore
@@ -71,6 +72,7 @@ class StartupContext:
     memory: MemoryStore
     history: ConversationHistory
     chat_store: ChatStore
+    project_store: ProjectStore
     user_store: UserStore
     wa_store: WhatsAppSessionStore
     vikunja_store: VikunjaCredentialStore
@@ -171,6 +173,7 @@ async def setup_stores(
     memory = MemoryStore(pool)
     history = ConversationHistory(pool)
     chat_store = ChatStore(pool)
+    project_store = ProjectStore(pool)
     user_store = UserStore(pool)
     await user_store.initialize()
     wa_store = WhatsAppSessionStore(pool)
@@ -238,6 +241,7 @@ async def setup_stores(
         "memory": memory,
         "history": history,
         "chat_store": chat_store,
+        "project_store": project_store,
         "user_store": user_store,
         "wa_store": wa_store,
         "vikunja_store": vikunja_store,

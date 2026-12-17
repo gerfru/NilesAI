@@ -100,6 +100,9 @@ def _make_request(
         chat_store.get.return_value = None
         chat_store.create.return_value = "web-chat-new"
     request.app.state.chat_store = chat_store
+    project_store = AsyncMock()
+    project_store.instructions_for_chat.return_value = ""
+    request.app.state.project_store = project_store
     request.app.state.settings_store = settings_store or AsyncMock()
     request.app.state.settings_action = settings_action or AsyncMock()
     request.app.state.admin_action = admin_action or AsyncMock()

@@ -62,6 +62,19 @@ def _with_follow_up(tool: dict) -> dict:
     return tool
 
 
+def _project_instructions_block(instructions: str) -> str:
+    """System-prompt snippet for a project's custom instructions (user-authored, trusted)."""
+    instructions = (instructions or "").strip()
+    if not instructions:
+        return ""
+    return (
+        "\n\n[Projekt-Instruktionen]\n"
+        "Dieser Chat gehört zu einem Projekt. Beachte die folgenden Vorgaben des Benutzers "
+        "für dieses Projekt bei jeder Antwort:\n"
+        f"{instructions}"
+    )
+
+
 def _fit_web_text(text: str, space: int) -> str:
     if count_tokens(text) <= space:
         return text
@@ -459,6 +472,7 @@ class ContextBuilder:
 
         chat_id = event["from"]
         notion_search = event.get("metadata", {}).get("notion_search", False)
+        project_instructions = event.get("metadata", {}).get("project_instructions", "")
 
         # Resolve user_id early — needed for scoped memory and calendar sources
         uid = await self.resolve_user_id(chat_id) if chat_id else None
@@ -470,6 +484,7 @@ class ContextBuilder:
                 memories=memories,
                 timezone=self.config.timezone,
             )
+            system_prompt += _project_instructions_block(project_instructions)
             history_messages = await self.history.get_recent(chat_id, limit=4)
             messages: list[dict] = [{"role": "system", "content": system_prompt}]
             messages.extend({"role": m["role"], "content": m["content"]} for m in history_messages)
@@ -485,6 +500,7 @@ class ContextBuilder:
             timezone=self.config.timezone,
             calendar_sources=source_names,
         )
+        system_prompt += _project_instructions_block(project_instructions)
 
         mcp_tools = self.mcp.get_openai_tools() if self.mcp else []
         if not event.get("metadata", {}).get("web_search", True):

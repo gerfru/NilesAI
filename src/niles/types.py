@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from niles.agent.core import NilesAgent
     from niles.chat_store import ChatStore
     from niles.config import Settings
+    from niles.project_store import ProjectStore
     from niles.http_clients import HttpClients
     from niles.memory.history import ConversationHistory
     from niles.notion_store import NotionStore
@@ -147,6 +148,16 @@ class ChatInfo(TypedDict):
     updated_at: Any  # datetime
 
 
+class ProjectInfo(TypedDict):
+    """Project (chat group with custom instructions) returned by ProjectStore."""
+
+    id: str  # UUID
+    name: str
+    instructions: str
+    chat_count: int
+    updated_at: Any  # datetime
+
+
 # ---------------------------------------------------------------------------
 # AppState Protocol
 # ---------------------------------------------------------------------------
@@ -162,6 +173,7 @@ class AppState(Protocol):
     whatsapp_action: WhatsAppAction
     history: ConversationHistory
     chat_store: ChatStore
+    project_store: ProjectStore
     settings_store: SettingsStore
     settings_action: SettingsAction
     weather_action: WeatherAction

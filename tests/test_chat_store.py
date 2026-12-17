@@ -4,7 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from niles.chat_store import ChatStore, _derive_title
+import uuid
+
+from niles.chat_store import ChatStore, _as_uuid, _derive_title
 
 _UID = 1
 
@@ -106,3 +108,62 @@ class TestDeriveTitle:
     def test_caps_length(self):
         title = _derive_title("x" * 200)
         assert len(title) <= 60
+
+
+_PID = "22222222-2222-2222-2222-222222222222"
+
+
+class TestChatStoreProjects:
+    @pytest.fixture
+    def pool(self):
+        return AsyncMock()
+
+    @pytest.fixture
+    def store(self, pool):
+        return ChatStore(pool)
+
+    async def test_list_unassigned_filters_project_null(self, store, pool):
+        pool.fetch.return_value = []
+        await store.list_unassigned(1)
+        assert "project_id IS NULL" in pool.fetch.call_args[0][0]
+
+    async def test_list_for_project_valid(self, store, pool):
+        pool.fetch.return_value = []
+        await store.list_for_project(1, _PID)
+        args = pool.fetch.call_args[0]
+        assert "project_id = $2" in args[0]
+        assert args[2] == uuid.UUID(_PID)
+
+    async def test_list_for_project_invalid_uuid_short_circuits(self, store, pool):
+        result = await store.list_for_project(1, "nope")
+        assert result == []
+        pool.fetch.assert_not_called()
+
+    async def test_create_in_project_passes_uuid(self, store, pool):
+        chat_id = await store.create(1, project_id=_PID)
+        assert chat_id.startswith("web-chat-")
+        assert pool.execute.call_args[0][4] == uuid.UUID(_PID)
+
+    async def test_create_without_project_passes_none(self, store, pool):
+        await store.create(1)
+        assert pool.execute.call_args[0][4] is None
+
+    async def test_set_project_move_in(self, store, pool):
+        pool.execute.return_value = "UPDATE 1"
+        assert await store.set_project(1, "web-chat-x", _PID) is True
+        assert pool.execute.call_args[0][3] == uuid.UUID(_PID)
+
+    async def test_set_project_move_out(self, store, pool):
+        pool.execute.return_value = "UPDATE 1"
+        await store.set_project(1, "web-chat-x", None)
+        assert pool.execute.call_args[0][3] is None
+
+
+class TestChatAsUuid:
+    def test_valid(self):
+        assert str(_as_uuid(_PID)) == _PID
+
+    def test_invalid_and_empty(self):
+        assert _as_uuid("nope") is None
+        assert _as_uuid("") is None
+        assert _as_uuid(None) is None

@@ -132,6 +132,7 @@ ignore = ["E501"]  # Line length handled by ruff format
 "src/niles/sources/web/_chat.py" = ["S101"]
 "src/niles/sources/web/_contacts.py" = ["S101"]
 "src/niles/sources/web/_core.py" = ["S101"]
+"src/niles/sources/web/_projects.py" = ["S101"]
 "src/niles/sources/web/_settings.py" = ["S101"]
 "src/niles/sources/web/_vikunja.py" = ["S101"]
 "src/niles/sources/web/_whatsapp.py" = ["S101"]
