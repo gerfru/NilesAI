@@ -15,17 +15,18 @@ from ._core import (
     templates,
 )
 
+from ._deps import Admin, SessionDep
+
 logger = logging.getLogger(__name__)
 
 
 @router.get("/admin/users", response_class=HTMLResponse)
-async def admin_users_page(request: Request) -> Response:
+async def admin_users_page(request: Request, auth: SessionDep, admin_action: Admin) -> Response:
     """Admin page: list and manage users."""
-    user, error = await _require_admin_page(request)
+    user, error = await _require_admin_page(request, auth)
     if error:
         return error
     assert user is not None
-    admin_action = request.app.state.admin_action
     users = await admin_action.list_users()
     response = templates.TemplateResponse(
         request,
@@ -39,17 +40,17 @@ async def admin_users_page(request: Request) -> Response:
 @router.post("/api/admin/users")
 async def admin_create_user(
     request: Request,
+    auth: SessionDep,
+    admin_action: Admin,
     email: str = Form(...),
     display_name: str = Form(...),
     password: str = Form(...),
 ) -> Response:
     """Create a new user with password authentication."""
-    user, error = await _require_admin(request)
+    user, error = await _require_admin(request, auth)
     if error:
         return error
     assert user is not None
-
-    admin_action = request.app.state.admin_action
 
     try:
         new_user = await admin_action.create_user(email, display_name, password)
@@ -103,16 +104,16 @@ async def admin_create_user(
 @router.post("/api/admin/users/{user_id}/password")
 async def admin_reset_password(
     request: Request,
+    auth: SessionDep,
+    admin_action: Admin,
     user_id: int,
     password: str = Form(...),
 ) -> Response:
     """Reset password for a user (admin only)."""
-    admin, error = await _require_admin(request)
+    admin, error = await _require_admin(request, auth)
     if error:
         return error
     assert admin is not None
-
-    admin_action = request.app.state.admin_action
 
     try:
         await admin_action.reset_password(user_id, password)
@@ -131,14 +132,12 @@ async def admin_reset_password(
 
 
 @router.post("/api/admin/users/{user_id}/deactivate")
-async def admin_deactivate_user(request: Request, user_id: int) -> Response:
+async def admin_deactivate_user(request: Request, auth: SessionDep, admin_action: Admin, user_id: int) -> Response:
     """Deactivate a user (admin only, cannot deactivate own account)."""
-    admin, error = await _require_admin(request)
+    admin, error = await _require_admin(request, auth)
     if error:
         return error
     assert admin is not None
-
-    admin_action = request.app.state.admin_action
 
     try:
         await admin_action.deactivate_user(user_id, admin["uid"])
@@ -159,14 +158,12 @@ async def admin_deactivate_user(request: Request, user_id: int) -> Response:
 
 
 @router.delete("/api/admin/users/{user_id}")
-async def admin_delete_user(request: Request, user_id: int) -> Response:
+async def admin_delete_user(request: Request, auth: SessionDep, admin_action: Admin, user_id: int) -> Response:
     """Permanently delete a user and all data (GDPR Art. 17, admin only)."""
-    admin, error = await _require_admin(request)
+    admin, error = await _require_admin(request, auth)
     if error:
         return error
     assert admin is not None
-
-    admin_action = request.app.state.admin_action
 
     try:
         await admin_action.hard_delete_user(user_id, admin["uid"])

@@ -12,7 +12,7 @@ from itsdangerous import URLSafeTimedSerializer
 
 from niles.config import Settings
 from niles.user_store import UserUnavailable
-from niles.sources.web._deps import get_calendar
+from niles.sources.web._deps import SessionAuth, get_admin, get_calendar, get_settings, get_users
 from niles.sources.web._admin import (
     admin_create_user,
     admin_deactivate_user,
@@ -106,6 +106,7 @@ def _req(*, cookies=None, headers=None, db_user=None, **state_kw):
     r.url.scheme = "http"
     for k, v in state_kw.items():
         setattr(r.app.state, k, v)
+    r.auth = SessionAuth(URLSafeTimedSerializer(r.app.state.settings.session_secret), r.app.state.user_store)
     return r
 
 
@@ -140,9 +141,10 @@ class TestCalendarAuthGuards:
     async def test_sync_uses_injected_manager_and_signed_user(self):
         app = FastAPI()
         app.include_router(router)
-        app.state.settings = _settings()
-        app.state.user_store = AsyncMock()
-        app.state.user_store.get_by_id.return_value = _DB_ADMIN
+        users = AsyncMock()
+        users.get_by_id.return_value = _DB_ADMIN
+        app.dependency_overrides[get_settings] = lambda: _settings()
+        app.dependency_overrides[get_users] = lambda: users
         manager = AsyncMock()
         manager.get_sources.return_value = []
         app.dependency_overrides[get_calendar] = lambda: manager
@@ -154,12 +156,14 @@ class TestCalendarAuthGuards:
         manager.sync_source.assert_awaited_once_with(42, user_id=_ADMIN["uid"])
 
     async def test_sources_list_rejects_unauthenticated(self):
-        resp = await calendar_sources_list(_noauth(), None)
+        r = _noauth()
+        resp = await calendar_sources_list(r, r.auth, None)
         assert resp.status_code == 401
 
     async def test_source_add_rejects_unauthenticated(self):
+        r = _noauth()
         resp = await calendar_source_add(
-            _noauth(), None, source_type="ical", name="c", url="http://x", auth_user="", auth_password=""
+            r, r.auth, None, source_type="ical", name="c", url="http://x", auth_user="", auth_password=""
         )
         assert resp.status_code == 401
 
@@ -169,6 +173,7 @@ class TestCalendarAuthGuards:
         r.app.state.calendar_manager.get_sources.return_value = [{"id": 1, "name": "cal"}]
         await calendar_source_add(
             r,
+            r.auth,
             r.app.state.calendar_manager,
             source_type="ical",
             name="cal",
@@ -179,11 +184,13 @@ class TestCalendarAuthGuards:
         r.app.state.calendar_manager.add_source.assert_called_once()
 
     async def test_source_remove_rejects_unauthenticated(self):
-        resp = await calendar_source_remove(_noauth(), source_id=1, manager=None)
+        r = _noauth()
+        resp = await calendar_source_remove(r, r.auth, source_id=1, manager=None)
         assert resp.status_code == 401
 
     async def test_source_sync_rejects_unauthenticated(self):
-        resp = await calendar_source_sync(_noauth(), source_id=1, manager=None)
+        r = _noauth()
+        resp = await calendar_source_sync(r, r.auth, source_id=1, manager=None)
         assert resp.status_code == 401
 
 
@@ -192,19 +199,23 @@ class TestCalendarAuthGuards:
 
 class TestContactsAuthGuards:
     async def test_status_rejects_unauthenticated(self):
-        resp = await contacts_status(_noauth(), AsyncMock(), AsyncMock())
+        r = _noauth()
+        resp = await contacts_status(r, r.auth, AsyncMock(), AsyncMock())
         assert resp.status_code == 401
 
     async def test_connect_rejects_unauthenticated(self):
-        resp = await contacts_connect(_noauth(), AsyncMock(), AsyncMock(), url="http://x", username="u", password="p")
+        r = _noauth()
+        resp = await contacts_connect(r, r.auth, AsyncMock(), AsyncMock(), url="http://x", username="u", password="p")
         assert resp.status_code == 401
 
     async def test_disconnect_rejects_unauthenticated(self):
-        resp = await contacts_disconnect(_noauth(), 1, AsyncMock(), AsyncMock())
+        r = _noauth()
+        resp = await contacts_disconnect(r, r.auth, 1, AsyncMock(), AsyncMock())
         assert resp.status_code == 401
 
     async def test_sync_rejects_unauthenticated(self):
-        resp = await contacts_sync(_noauth(), 1, AsyncMock(), AsyncMock())
+        r = _noauth()
+        resp = await contacts_sync(r, r.auth, 1, AsyncMock(), AsyncMock())
         assert resp.status_code == 401
 
 
@@ -213,11 +224,13 @@ class TestContactsAuthGuards:
 
 class TestBriefingAuthGuards:
     async def test_briefing_test_rejects_non_admin(self):
-        resp = await briefing_test(_authed(), "daily", MagicMock())
+        r = _authed()
+        resp = await briefing_test(r, r.auth, "daily", MagicMock())
         assert resp.status_code == 403
 
     async def test_briefing_test_rejects_unauthenticated(self):
-        resp = await briefing_test(_noauth(), "daily", MagicMock())
+        r = _noauth()
+        resp = await briefing_test(r, r.auth, "daily", MagicMock())
         assert resp.status_code == 401
 
 
@@ -226,20 +239,24 @@ class TestBriefingAuthGuards:
 
 class TestVikunjaAuthGuards:
     async def test_status_rejects_unauthenticated(self):
-        resp = await vikunja_status(_noauth())
+        r = _noauth()
+        resp = await vikunja_status(r, r.auth)
         assert resp.status_code == 401
 
     async def test_connect_rejects_unauthenticated(self):
-        resp = await vikunja_connect(_noauth(), api_token="tok", api_url="http://x")
+        r = _noauth()
+        resp = await vikunja_connect(r, r.auth, api_token="tok", api_url="http://x")
         assert resp.status_code == 401
 
     async def test_disconnect_rejects_unauthenticated(self):
-        resp = await vikunja_disconnect(_noauth())
+        r = _noauth()
+        resp = await vikunja_disconnect(r, r.auth)
         assert resp.status_code == 401
 
     async def test_status_uses_injected_dependency(self):
         """DI pilot: the action is injected via Depends, not read from app.state."""
-        resp = await vikunja_status(_authed(), vikunja_setup=None)
+        r = _authed()
+        resp = await vikunja_status(r, r.auth, vikunja_setup=None)
         assert resp.status_code == 200
         assert "nicht verfuegbar" in resp.body.decode().lower()
 
@@ -249,15 +266,18 @@ class TestVikunjaAuthGuards:
 
 class TestWhatsAppAuthGuards:
     async def test_status_rejects_unauthenticated(self):
-        resp = await whatsapp_status(_noauth(), None)
+        r = _noauth()
+        resp = await whatsapp_status(r, r.auth, None)
         assert resp.status_code == 401
 
     async def test_connect_rejects_unauthenticated(self):
-        resp = await whatsapp_connect(_noauth(), None)
+        r = _noauth()
+        resp = await whatsapp_connect(r, r.auth, None)
         assert resp.status_code == 401
 
     async def test_disconnect_rejects_unauthenticated(self):
-        resp = await whatsapp_disconnect(_noauth(), None)
+        r = _noauth()
+        resp = await whatsapp_disconnect(r, r.auth, None)
         assert resp.status_code == 401
 
 
@@ -266,17 +286,20 @@ class TestWhatsAppAuthGuards:
 
 class TestWeatherAuthGuards:
     async def test_search_rejects_unauthenticated(self):
-        resp = await weather_location_search(_noauth(), AsyncMock(), q="Berlin")
+        r = _noauth()
+        resp = await weather_location_search(r, r.auth, AsyncMock(), q="Berlin")
         assert resp.status_code == 401
 
     async def test_set_rejects_unauthenticated(self):
+        r = _noauth()
         resp = await weather_location_set(
-            _noauth(), _settings(), AsyncMock(), latitude="52.5", longitude="13.4", location_name="Berlin"
+            r, r.auth, _settings(), AsyncMock(), latitude="52.5", longitude="13.4", location_name="Berlin"
         )
         assert resp.status_code == 401
 
     async def test_remove_rejects_unauthenticated(self):
-        resp = await weather_location_remove(_noauth(), _settings(), AsyncMock())
+        r = _noauth()
+        resp = await weather_location_remove(r, r.auth, _settings(), AsyncMock())
         assert resp.status_code == 401
 
 
@@ -284,17 +307,42 @@ class TestWeatherAuthGuards:
 
 
 class TestAdminAuthGuards:
+    async def test_admin_mutation_rechecks_role_and_csrf(self):
+        app = FastAPI()
+        app.include_router(router)
+        users = AsyncMock()
+        users.get_by_id.side_effect = [_DB_USER, _DB_ADMIN]
+        action = AsyncMock()
+        app.dependency_overrides[get_settings] = lambda: _settings()
+        app.dependency_overrides[get_users] = lambda: users
+        app.dependency_overrides[get_admin] = lambda: action
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", cookies=_admin_cookies()
+        ) as client:
+            url = "/ui/api/admin/users/2/deactivate"
+            assert (await client.post(url)).status_code == 403
+            users.get_by_id.assert_not_awaited()
+            assert (await client.post(url, headers=_csrf_h())).status_code == 403
+            action.deactivate_user.assert_not_awaited()
+            assert (await client.post(url, headers=_csrf_h())).status_code == 200
+        action.deactivate_user.assert_awaited_once_with(2, _ADMIN["uid"])
+
     async def test_users_page_rejects_non_admin(self):
-        resp = await admin_users_page(_authed())
+        r = _authed()
+        resp = await admin_users_page(r, r.auth, r.app.state.admin_action)
         assert resp.status_code == 303
 
     async def test_users_page_rejects_unauthenticated(self):
-        resp = await admin_users_page(_noauth())
+        r = _noauth()
+        resp = await admin_users_page(r, r.auth, r.app.state.admin_action)
         assert resp.status_code == 303
 
     async def test_create_user_rejects_non_admin(self):
+        r = _authed()
         resp = await admin_create_user(
-            _authed(),
+            r,
+            r.auth,
+            r.app.state.admin_action,
             email="x@t.com",
             display_name="X",
             password="pw",  # pragma: allowlist secret
@@ -302,15 +350,24 @@ class TestAdminAuthGuards:
         assert resp.status_code == 403
 
     async def test_reset_password_rejects_non_admin(self):
-        resp = await admin_reset_password(_authed(), user_id=2, password="pw")  # pragma: allowlist secret
+        r = _authed()
+        resp = await admin_reset_password(
+            r,
+            r.auth,
+            r.app.state.admin_action,
+            user_id=2,
+            password="pw",  # pragma: allowlist secret
+        )
         assert resp.status_code == 403
 
     async def test_deactivate_user_rejects_non_admin(self):
-        resp = await admin_deactivate_user(_authed(), user_id=2)
+        r = _authed()
+        resp = await admin_deactivate_user(r, r.auth, r.app.state.admin_action, user_id=2)
         assert resp.status_code == 403
 
     async def test_delete_user_rejects_non_admin(self):
-        resp = await admin_delete_user(_authed(), user_id=2)
+        r = _authed()
+        resp = await admin_delete_user(r, r.auth, r.app.state.admin_action, user_id=2)
         assert resp.status_code == 403
 
     async def test_create_user_happy_path(self):
@@ -321,13 +378,20 @@ class TestAdminAuthGuards:
             "display_name": "X",
         }
         r.app.state.admin_action.list_users.return_value = []
-        await admin_create_user(r, email="x@t.com", display_name="X", password="pw123456")  # pragma: allowlist secret
+        await admin_create_user(
+            r,
+            r.auth,
+            r.app.state.admin_action,
+            email="x@t.com",
+            display_name="X",
+            password="pw123456",  # pragma: allowlist secret
+        )
         r.app.state.admin_action.create_user.assert_called_once()
 
     async def test_deactivate_user_happy_path(self):
         r = _admin()
         r.app.state.admin_action.deactivate_user.return_value = True
-        await admin_deactivate_user(r, user_id=2)
+        await admin_deactivate_user(r, r.auth, r.app.state.admin_action, user_id=2)
         r.app.state.admin_action.deactivate_user.assert_called_once()
 
 
@@ -338,7 +402,7 @@ class TestSignalRoutes:
     async def test_status_not_configured(self):
         r = _admin()
         r.app.state.signal_setup_action = None
-        resp = await signal_status(r, r.app.state.settings, None)
+        resp = await signal_status(r, r.auth, r.app.state.settings, None)
         assert "nicht konfiguriert" in resp.body.decode().lower()
 
     async def test_status_happy_path(self):
@@ -346,7 +410,7 @@ class TestSignalRoutes:
         r.app.state.signal_setup_action.get_status = AsyncMock(
             return_value={"signal_status": "pending", "signal_phone": "+4366"}
         )
-        resp = await signal_status(r, r.app.state.settings, r.app.state.signal_setup_action)
+        resp = await signal_status(r, r.auth, r.app.state.settings, r.app.state.signal_setup_action)
         assert resp.status_code == 200
         assert "Neustart erforderlich" in resp.body.decode()
         assert not r.app.state.settings.signal_phone_number
@@ -356,35 +420,36 @@ class TestSignalRoutes:
     async def test_qrcode_no_action(self):
         r = _admin()
         r.app.state.signal_action = None
-        resp = await signal_qrcode(r, None)
+        resp = await signal_qrcode(r, r.auth, None)
         assert resp.status_code == 404
 
     async def test_qrcode_unavailable(self):
         r = _admin()
         r.app.state.signal_action.get_qr_link = AsyncMock(return_value=None)
-        resp = await signal_qrcode(r, r.app.state.signal_action)
+        resp = await signal_qrcode(r, r.auth, r.app.state.signal_action)
         assert resp.status_code == 502
 
     async def test_qrcode_happy_path(self):
         r = _admin()
         r.app.state.signal_action.get_qr_link = AsyncMock(return_value=b"PNGDATA")
-        resp = await signal_qrcode(r, r.app.state.signal_action)
+        resp = await signal_qrcode(r, r.auth, r.app.state.signal_action)
         assert resp.status_code == 200
         assert resp.media_type == "image/png"
 
     async def test_link_happy_path(self):
         r = _admin()
-        resp = await signal_link(r, r.app.state.signal_setup_action)
+        resp = await signal_link(r, r.auth, r.app.state.signal_setup_action)
         assert resp.status_code == 200
         r.app.state.signal_setup_action.enable_linking.assert_awaited_once()
 
     async def test_link_rejects_non_admin(self):
-        resp = await signal_link(_authed(), None)
+        r = _authed()
+        resp = await signal_link(r, r.auth, None)
         assert resp.status_code == 403
 
     async def test_disconnect_happy_path(self):
         r = _admin()
-        resp = await signal_disconnect(r, r.app.state.settings, r.app.state.signal_setup_action)
+        resp = await signal_disconnect(r, r.auth, r.app.state.settings, r.app.state.signal_setup_action)
         assert resp.status_code == 200
         r.app.state.signal_setup_action.stop_and_disconnect.assert_awaited_once_with(r.app.state.settings)
 
@@ -398,20 +463,20 @@ class TestWeatherBehaviour:
         r.app.state.weather_action.search_locations = AsyncMock(
             return_value=[{"name": "Berlin", "admin1": "BE", "country": "DE", "latitude": 52.5, "longitude": 13.4}]
         )
-        resp = await weather_location_search(r, r.app.state.weather_action, q="Berlin")
+        resp = await weather_location_search(r, r.auth, r.app.state.weather_action, q="Berlin")
         assert resp.status_code == 200
         assert "Berlin" in resp.body.decode()
 
     async def test_search_no_results(self):
         r = _authed()
         r.app.state.weather_action.search_locations = AsyncMock(return_value=[])
-        resp = await weather_location_search(r, r.app.state.weather_action, q="Nirgendwo")
+        resp = await weather_location_search(r, r.auth, r.app.state.weather_action, q="Nirgendwo")
         assert "Kein Ergebnis" in resp.body.decode()
 
     async def test_search_http_error(self):
         r = _authed()
         r.app.state.weather_action.search_locations = AsyncMock(side_effect=httpx.HTTPError("boom"))
-        resp = await weather_location_search(r, r.app.state.weather_action, q="Berlin")
+        resp = await weather_location_search(r, r.auth, r.app.state.weather_action, q="Berlin")
         assert "fehlgeschlagen" in resp.body.decode()
 
     async def test_set_happy_path(self):
@@ -419,6 +484,7 @@ class TestWeatherBehaviour:
         r.app.state.weather_action.set_location = AsyncMock(return_value=_settings())
         resp = await weather_location_set(
             r,
+            r.auth,
             r.app.state.settings,
             r.app.state.weather_action,
             latitude="52.5",
@@ -432,14 +498,14 @@ class TestWeatherBehaviour:
         r = _authed()
         r.app.state.weather_action.set_location = AsyncMock(side_effect=ValueError("ungueltig"))
         resp = await weather_location_set(
-            r, r.app.state.settings, r.app.state.weather_action, latitude="x", longitude="y", location_name=""
+            r, r.auth, r.app.state.settings, r.app.state.weather_action, latitude="x", longitude="y", location_name=""
         )
         assert "ungueltig" in resp.body.decode()
 
     async def test_remove_happy_path(self):
         r = _authed()
         r.app.state.weather_action.remove_location = AsyncMock(return_value=_settings())
-        resp = await weather_location_remove(r, r.app.state.settings, r.app.state.weather_action)
+        resp = await weather_location_remove(r, r.auth, r.app.state.settings, r.app.state.weather_action)
         assert resp.status_code == 200
         r.app.state.weather_action.remove_location.assert_awaited_once()
 
@@ -451,7 +517,7 @@ class TestWhatsAppBehaviour:
     async def test_status_unavailable(self):
         r = _authed()
         r.app.state.wa_setup_action = None
-        resp = await whatsapp_status(r, None)
+        resp = await whatsapp_status(r, r.auth, None)
         assert "nicht verfuegbar" in resp.body.decode().lower()
 
     async def test_status_happy_path(self):
@@ -459,7 +525,7 @@ class TestWhatsAppBehaviour:
         r.app.state.wa_setup_action.get_status = AsyncMock(
             return_value={"wa_status": "connected", "wa_phone": "+4366", "wa_qr": ""}
         )
-        resp = await whatsapp_status(r, r.app.state.wa_setup_action)
+        resp = await whatsapp_status(r, r.auth, r.app.state.wa_setup_action)
         assert resp.status_code == 200
 
     async def test_connect_happy_path(self):
@@ -467,21 +533,21 @@ class TestWhatsAppBehaviour:
         r.app.state.wa_setup_action.connect = AsyncMock(
             return_value={"wa_status": "connecting", "wa_phone": "", "wa_qr": "data"}
         )
-        resp = await whatsapp_connect(r, r.app.state.wa_setup_action)
+        resp = await whatsapp_connect(r, r.auth, r.app.state.wa_setup_action)
         assert resp.status_code == 200
         r.app.state.wa_setup_action.connect.assert_awaited_once()
 
     async def test_connect_fk_violation(self):
         r = _authed()
         r.app.state.wa_setup_action.connect = AsyncMock(side_effect=UserUnavailable())
-        resp = await whatsapp_connect(r, r.app.state.wa_setup_action)
+        resp = await whatsapp_connect(r, r.auth, r.app.state.wa_setup_action)
         assert resp.status_code == 401
         assert resp.headers["HX-Redirect"] == "/ui/login"
         assert "Max-Age=0" in resp.headers["set-cookie"]
 
     async def test_disconnect_happy_path(self):
         r = _authed()
-        resp = await whatsapp_disconnect(r, r.app.state.wa_setup_action)
+        resp = await whatsapp_disconnect(r, r.auth, r.app.state.wa_setup_action)
         assert resp.status_code == 200
         r.app.state.wa_setup_action.disconnect.assert_awaited_once()
 
@@ -493,7 +559,7 @@ class TestCalendarBehaviour:
     async def test_sources_list_happy_path(self):
         r = _authed()
         r.app.state.calendar_manager.get_sources.return_value = []
-        resp = await calendar_sources_list(r, r.app.state.calendar_manager)
+        resp = await calendar_sources_list(r, r.auth, r.app.state.calendar_manager)
         assert resp.status_code == 200
         r.app.state.calendar_manager.claim_orphan_sources.assert_awaited_once()
 
@@ -501,7 +567,7 @@ class TestCalendarBehaviour:
         r = _authed()
         r.app.state.calendar_manager.remove_source.return_value = True
         r.app.state.calendar_manager.get_sources.return_value = []
-        resp = await calendar_source_remove(r, 1, r.app.state.calendar_manager)
+        resp = await calendar_source_remove(r, r.auth, 1, r.app.state.calendar_manager)
         assert resp.status_code == 200
         r.app.state.calendar_manager.remove_source.assert_awaited_once()
 
@@ -509,7 +575,7 @@ class TestCalendarBehaviour:
         r = _authed()
         r.app.state.calendar_manager.sync_source.return_value = 3
         r.app.state.calendar_manager.get_sources.return_value = []
-        resp = await calendar_source_sync(r, 1, r.app.state.calendar_manager)
+        resp = await calendar_source_sync(r, r.auth, 1, r.app.state.calendar_manager)
         assert resp.status_code == 200
         r.app.state.calendar_manager.sync_source.assert_awaited_once()
 
@@ -525,14 +591,20 @@ class TestContactsBehaviour:
     async def test_status_happy_path(self):
         r = _authed()
         self._wire(r)
-        resp = await contacts_status(r, r.app.state.carddav_manager, r.app.state.contacts_action)
+        resp = await contacts_status(r, r.auth, r.app.state.carddav_manager, r.app.state.contacts_action)
         assert resp.status_code == 200
 
     async def test_connect_happy_path(self):
         r = _authed()
         self._wire(r)
         resp = await contacts_connect(
-            r, r.app.state.carddav_manager, r.app.state.contacts_action, url="https://dav.x", username="u", password="p"
+            r,
+            r.auth,
+            r.app.state.carddav_manager,
+            r.app.state.contacts_action,
+            url="https://dav.x",
+            username="u",
+            password="p",
         )
         assert resp.status_code == 200
         r.app.state.contacts_action.connect.assert_awaited_once()
@@ -542,21 +614,27 @@ class TestContactsBehaviour:
         self._wire(r)
         r.app.state.contacts_action.connect = AsyncMock(side_effect=ConnectionError("dav kaputt"))
         resp = await contacts_connect(
-            r, r.app.state.carddav_manager, r.app.state.contacts_action, url="https://dav.x", username="u", password="p"
+            r,
+            r.auth,
+            r.app.state.carddav_manager,
+            r.app.state.contacts_action,
+            url="https://dav.x",
+            username="u",
+            password="p",
         )
         assert "dav kaputt" in resp.body.decode()
 
     async def test_disconnect_happy_path(self):
         r = _authed()
         self._wire(r)
-        resp = await contacts_disconnect(r, 1, r.app.state.carddav_manager, r.app.state.contacts_action)
+        resp = await contacts_disconnect(r, r.auth, 1, r.app.state.carddav_manager, r.app.state.contacts_action)
         assert resp.status_code == 200
         r.app.state.contacts_action.disconnect.assert_awaited_once()
 
     async def test_sync_happy_path(self):
         r = _authed()
         self._wire(r)
-        resp = await contacts_sync(r, 1, r.app.state.carddav_manager, r.app.state.contacts_action)
+        resp = await contacts_sync(r, r.auth, 1, r.app.state.carddav_manager, r.app.state.contacts_action)
         assert resp.status_code == 200
         r.app.state.carddav_manager.sync_source.assert_awaited_once()
 
@@ -566,17 +644,20 @@ class TestContactsBehaviour:
 
 class TestBriefingBehaviour:
     async def test_unknown_type_returns_toast(self):
-        resp = await briefing_test(_admin(), "bogus", MagicMock())
+        r = _admin()
+        resp = await briefing_test(r, r.auth, "bogus", MagicMock())
         assert "Unbekannter Briefing-Typ" in resp.body.decode()
 
     async def test_daily_happy_path(self):
         with patch("niles.jobs.briefing.send_daily_briefing", new=AsyncMock(return_value=True)):
-            resp = await briefing_test(_admin(), "daily", MagicMock())
+            r = _admin()
+            resp = await briefing_test(r, r.auth, "daily", MagicMock())
         assert "gesendet" in resp.body.decode()
 
     async def test_daily_not_sent(self):
         with patch("niles.jobs.briefing.send_daily_briefing", new=AsyncMock(return_value=False)):
-            resp = await briefing_test(_admin(), "daily", MagicMock())
+            r = _admin()
+            resp = await briefing_test(r, r.auth, "daily", MagicMock())
         assert "Kein WhatsApp" in resp.body.decode()
 
 
@@ -587,7 +668,8 @@ class TestVikunjaBehaviour:
     async def test_missing_user_invalidates_session(self):
         setup = AsyncMock()
         setup.save_credentials.side_effect = UserUnavailable()
-        resp = await vikunja_connect(_authed(), api_token="tok", api_url="", vikunja_setup=setup)
+        r = _authed()
+        resp = await vikunja_connect(r, r.auth, api_token="tok", api_url="", vikunja_setup=setup)
         assert resp.status_code == 401
         assert resp.headers["HX-Redirect"] == "/ui/login"
         assert "Max-Age=0" in resp.headers["set-cookie"]
@@ -595,12 +677,14 @@ class TestVikunjaBehaviour:
     async def test_connect_happy_path(self):
         setup = AsyncMock()
         setup.save_credentials = AsyncMock(return_value=3)
-        resp = await vikunja_connect(_authed(), api_token="tok", api_url="http://x", vikunja_setup=setup)
+        r = _authed()
+        resp = await vikunja_connect(r, r.auth, api_token="tok", api_url="http://x", vikunja_setup=setup)
         assert resp.status_code == 200
         setup.save_credentials.assert_awaited_once()
 
     async def test_disconnect_happy_path(self):
         setup = AsyncMock()
-        resp = await vikunja_disconnect(_authed(), vikunja_setup=setup)
+        r = _authed()
+        resp = await vikunja_disconnect(r, r.auth, vikunja_setup=setup)
         assert resp.status_code == 200
         setup.delete_credentials.assert_awaited_once()

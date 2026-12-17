@@ -21,17 +21,21 @@ from ._core import (
     templates,
 )
 
-from ._deps import ActiveSettings, Agent, SettingsService
+from ._deps import SessionDep, ActiveSettings, Agent, SettingsService
 
 logger = logging.getLogger(__name__)
 
 
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(
-    request: Request, settings: ActiveSettings, settings_action: SettingsService, error: str = Query(default="")
+    request: Request,
+    auth: SessionDep,
+    settings: ActiveSettings,
+    settings_action: SettingsService,
+    error: str = Query(default=""),
 ) -> Response:
     """Settings dashboard (safe dict, no __dict__ access)."""
-    user, auth_error = await _require_auth_page(request)
+    user, auth_error = await _require_auth_page(request, auth)
     if auth_error:
         return auth_error
     assert user is not None
@@ -61,9 +65,11 @@ async def settings_page(
 
 
 @router.get("/api/settings/ollama_models", response_class=HTMLResponse)
-async def ollama_models(request: Request, settings: ActiveSettings, settings_action: SettingsService) -> Response:
+async def ollama_models(
+    request: Request, auth: SessionDep, settings: ActiveSettings, settings_action: SettingsService
+) -> Response:
     """Return <option> elements for all locally available Ollama models."""
-    _user, error = await _require_admin_page(request)
+    _user, error = await _require_admin_page(request, auth)
     if error:
         return error
 
@@ -106,6 +112,7 @@ async def ollama_models(request: Request, settings: ActiveSettings, settings_act
 @router.post("/api/settings/{key}", response_class=HTMLResponse)
 async def update_setting(
     request: Request,
+    auth: SessionDep,
     settings: ActiveSettings,
     settings_action: SettingsService,
     agent: Agent,
@@ -114,9 +121,9 @@ async def update_setting(
 ) -> Response:
     """Update a single runtime setting."""
     if key in _USER_EDITABLE_SETTINGS:
-        _user, error = await _require_auth_and_csrf(request)
+        _user, error = await _require_auth_and_csrf(request, auth)
     else:
-        _user, error = await _require_admin(request)
+        _user, error = await _require_admin(request, auth)
     if error:
         return error
 

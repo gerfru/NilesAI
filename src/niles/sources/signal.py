@@ -15,7 +15,7 @@ from .echo_guard import EchoGuard
 from .triggers import is_niles_trigger, strip_trigger
 
 if TYPE_CHECKING:
-    from ..types import AppState
+    from ..types import SignalContext
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ _echo_guard = EchoGuard(ttl=10.0)
 
 
 async def signal_listener(
-    app_state: "AppState",
+    app_state: "SignalContext",
     shutdown_event: asyncio.Event,
 ) -> None:
     """Background task: listen to signal-cli WebSocket for incoming messages.

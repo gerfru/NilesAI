@@ -3,8 +3,10 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+from itsdangerous import URLSafeTimedSerializer
 
 from niles.config import Settings
+from niles.sources.web._deps import SessionAuth
 from niles.sources.web._auth import callback_google
 
 _TEST_SESSION_SECRET = "test-session-secret"  # pragma: allowlist secret
@@ -38,7 +40,17 @@ def _make_request(*, cookies=None, settings=None, user_store=None, http_clients=
     request.url.hostname = "localhost"
     request.url.port = 8000
     request.base_url = "http://localhost:8000/"
+    request.auth = SessionAuth(
+        URLSafeTimedSerializer(request.app.state.settings.session_secret), request.app.state.user_store
+    )
     return request
+
+
+async def _callback(request, code, state, error):
+    app = request.app.state
+    return await callback_google(
+        request, request.auth, app.settings, app.vikunja_provisioner, app.http_clients.google_oauth, code, state, error
+    )
 
 
 def _mock_token_response(*, status=200, json_data=None):
@@ -66,25 +78,25 @@ class TestCallbackGoogleErrors:
     async def test_error_parameter_returns_template(self):
         """Branch 1: error query param (e.g. access_denied)."""
         request = _make_request()
-        resp = await callback_google(request, code="", state="", error="access_denied")
+        resp = await _callback(request, code="", state="", error="access_denied")
         assert resp.status_code == 200
         assert resp.template.name == "login.html"
         assert "Zugriff verweigert" in resp.context["error"]
 
     async def test_error_unknown_code_returns_generic_message(self):
         request = _make_request()
-        resp = await callback_google(request, code="", state="", error="server_error")
+        resp = await _callback(request, code="", state="", error="server_error")
         assert "erneut versuchen" in resp.context["error"]
 
     async def test_csrf_state_mismatch_returns_error(self):
         """Branch 2: state doesn't match stored cookie."""
         request = _make_request(cookies={"oauth_state": "stored-state"})
-        resp = await callback_google(request, code="abc", state="wrong-state", error="")
+        resp = await _callback(request, code="abc", state="wrong-state", error="")
         assert "OAuth-State" in resp.context["error"]
 
     async def test_csrf_state_missing_returns_error(self):
         request = _make_request(cookies={})
-        resp = await callback_google(request, code="abc", state="some-state", error="")
+        resp = await _callback(request, code="abc", state="some-state", error="")
         assert "OAuth-State" in resp.context["error"]
 
     async def test_callback_without_base_url_returns_error(self):
@@ -93,7 +105,7 @@ class TestCallbackGoogleErrors:
             cookies={"oauth_state": "valid-state"},
             settings=_make_settings(base_url=""),
         )
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert resp.status_code == 200
         assert "BASE_URL" in resp.context["error"]
 
@@ -119,13 +131,13 @@ class TestCallbackGoogleTokenExchange:
     async def test_token_exchange_http_error_returns_template(self):
         """Branch 3: token exchange returns non-200."""
         request = self._setup_request(token_resp=_mock_token_response(status=400))
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "Token-Austausch fehlgeschlagen" in resp.context["error"]
 
     async def test_userinfo_http_error_returns_template(self):
         """Branch 4: userinfo returns non-200."""
         request = self._setup_request(userinfo_resp=_mock_userinfo_response(status=500))
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "Benutzerinformationen" in resp.context["error"]
 
     async def test_httpx_error_returns_template(self):
@@ -139,13 +151,13 @@ class TestCallbackGoogleTokenExchange:
             cookies={"oauth_state": "valid-state"},
             http_clients=http_clients,
         )
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "Verbindung zu Google fehlgeschlagen" in resp.context["error"]
 
     async def test_missing_email_returns_template(self):
         """Branch 6: userinfo has no email."""
         request = self._setup_request(userinfo_resp=_mock_userinfo_response(json_data={"name": "No Email"}))
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "Keine E-Mail" in resp.context["error"]
 
     async def test_unverified_email_returns_template(self):
@@ -159,7 +171,7 @@ class TestCallbackGoogleTokenExchange:
                 }
             )
         )
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "nicht verifiziert" in resp.context["error"]
 
     async def test_email_not_in_whitelist_returns_error(self):
@@ -173,7 +185,7 @@ class TestCallbackGoogleTokenExchange:
                 }
             )
         )
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert "nicht berechtigt" in resp.context["error"]
 
     async def test_deactivated_user_returns_403(self):
@@ -181,7 +193,7 @@ class TestCallbackGoogleTokenExchange:
         user_store = AsyncMock()
         user_store.create_or_update.return_value = None  # deactivated
         request = self._setup_request(user_store=user_store)
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert resp.status_code == 403
         assert "deaktiviert" in resp.context["error"]
 
@@ -196,7 +208,7 @@ class TestCallbackGoogleTokenExchange:
             "is_admin": False,
         }
         request = self._setup_request(user_store=user_store)
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert resp.status_code == 303
         assert resp.headers.get("location") == "/ui/chat"
 
@@ -221,5 +233,5 @@ class TestCallbackGoogleTokenExchange:
                 }
             ),
         )
-        resp = await callback_google(request, code="code", state="valid-state", error="")
+        resp = await _callback(request, code="code", state="valid-state", error="")
         assert resp.status_code == 303

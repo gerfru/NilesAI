@@ -7,15 +7,15 @@ from fastapi import Request, Response
 from fastapi.responses import HTMLResponse
 
 from ._core import _require_admin, router, templates
-from ._deps import Briefing
+from ._deps import SessionDep, Briefing
 
 logger = logging.getLogger(__name__)
 
 
 @router.post("/api/briefing/test/{briefing_type}", response_class=HTMLResponse)
-async def briefing_test(request: Request, briefing_type: str, briefing: Briefing) -> Response:
+async def briefing_test(request: Request, auth: SessionDep, briefing_type: str, briefing: Briefing) -> Response:
     """Manually trigger a briefing (generate + send via WhatsApp)."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 

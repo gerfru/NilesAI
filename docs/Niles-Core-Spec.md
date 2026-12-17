@@ -117,7 +117,7 @@ Niles/
 │       ├── vikunja_provisioning.py  # Auto-provision Vikunja accounts on login
 │       ├── google_token_store.py   # Per-user Google OAuth tokens (PostgreSQL)
 │       ├── http_clients.py         # Shared httpx.AsyncClient instances
-│       ├── types.py                 # AppState Protocol, type definitions
+│       ├── types.py                 # SignalContext protocol, type definitions
 │       ├── errors.py                # DuplicateEmailError, error_response()
 │       ├── http_retry.py            # @retry_http decorator (tenacity)
 │       ├── notion_store.py          # Notion pages data access (PostgreSQL)
@@ -168,7 +168,7 @@ Niles/
 │       │   └── web/                  # Web UI package (feature-based modules)
 │       │       ├── __init__.py       # Re-exports for backward compatibility
 │       │       ├── _core.py          # Router, templates, auth guards, shared helpers
-│       │       ├── _deps.py          # Per-request dependency resolution (AppState access)
+│       │       ├── _deps.py          # FastAPI providers for UI, API and webhook
 │       │       ├── _legal.py         # Legal/imprint/privacy pages
 │       │       ├── _auth.py          # Login, Google OAuth, logout
 │       │       ├── _chat.py          # Chat page, SSE streaming, history, clear
@@ -296,7 +296,7 @@ Niles/
 └── .env.example
 ```
 
-**Dependency injection:** Startup wiring is collected in a `StartupContext` dataclass (`startup.py`), which bundles the pool, encryptor, stores, actions, scheduler, and agent built during the lifespan. The runtime `app.state` shape is described by the `AppState` Protocol in `types.py`.
+**Dependency injection:** Startup publishes a single `StartupContext` as `app.state.ctx`. FastAPI providers in `sources/web/_deps.py` supply individual dependencies to UI, API and webhook handlers. Session checks use `SessionAuth` (cookie serializer and user store). The Signal listener consumes the narrower `SignalContext` protocol.
 
 ### 2.3 Data Flow: WhatsApp Message
 
@@ -388,8 +388,8 @@ Entry point. `main.py` defines the FastAPI app, middleware, and a thin `lifespan
 6. Start MCP manager + UserMCPPool
 7. Call `setup_actions()` — action layer + agent
 8. Call `setup_notion_rag()` — Notion pipeline (optional)
-9. Start Signal WebSocket listener (when `feature_signal=true`)
-10. Save everything to `app.state`
+9. Publish the typed startup context on `app.state.ctx`
+10. Start the Signal listener if configured, linked and enabled
 
 **Middleware** (execution order, outermost first):
 

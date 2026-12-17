@@ -15,7 +15,7 @@ from ._core import (
     templates,
 )
 
-from ._deps import Agent, NotionSetup
+from ._deps import SessionDep, Agent, NotionSetup
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +60,9 @@ async def _notion_status_ctx(setup: NotionSetup) -> dict[str, Any]:
 
 
 @router.get("/api/notion/status", response_class=HTMLResponse)
-async def notion_status(request: Request, setup: NotionSetup) -> Response:
+async def notion_status(request: Request, auth: SessionDep, setup: NotionSetup) -> Response:
     """Return Notion connection status fragment."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -77,11 +77,12 @@ async def notion_status(request: Request, setup: NotionSetup) -> Response:
 @router.post("/api/notion/connect", response_class=HTMLResponse)
 async def notion_connect(
     request: Request,
+    auth: SessionDep,
     setup: NotionSetup,
     token: str = Form(...),
 ) -> Response:
     """Validate and persist the connection for the next startup."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 
@@ -142,9 +143,9 @@ async def _connect(request: Request, setup: NotionSetup, token: str) -> Response
 
 
 @router.post("/api/notion/disconnect", response_class=HTMLResponse)
-async def notion_disconnect(request: Request, setup: NotionSetup) -> Response:
+async def notion_disconnect(request: Request, auth: SessionDep, setup: NotionSetup) -> Response:
     """Remove Notion token and clear all synced data."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 
@@ -183,9 +184,9 @@ async def _trigger(request: Request, setup: NotionSetup, *, reembed: bool) -> Re
 
 
 @router.post("/api/notion/sync", response_class=HTMLResponse)
-async def notion_sync_trigger(request: Request, setup: NotionSetup) -> Response:
+async def notion_sync_trigger(request: Request, auth: SessionDep, setup: NotionSetup) -> Response:
     """Trigger a manual Notion sync + embed in the background."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 
@@ -193,9 +194,9 @@ async def notion_sync_trigger(request: Request, setup: NotionSetup) -> Response:
 
 
 @router.post("/api/notion/reembed", response_class=HTMLResponse)
-async def notion_force_reembed(request: Request, setup: NotionSetup) -> Response:
+async def notion_force_reembed(request: Request, auth: SessionDep, setup: NotionSetup) -> Response:
     """Force re-embedding of all Notion pages (e.g. after model/prefix change)."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 
@@ -203,9 +204,11 @@ async def notion_force_reembed(request: Request, setup: NotionSetup) -> Response
 
 
 @router.post("/api/notion/search", response_model=None)
-async def notion_search(request: Request, agent: Agent, query: str = Form(...)) -> Response | dict[str, Any]:
+async def notion_search(
+    request: Request, auth: SessionDep, agent: Agent, query: str = Form(...)
+) -> Response | dict[str, Any]:
     """Direct Notion search (bypasses LLM tool selection)."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
 

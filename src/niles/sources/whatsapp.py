@@ -13,6 +13,7 @@ from ..redaction import redact_phone
 
 from .echo_guard import EchoGuard
 from .triggers import is_niles_trigger, strip_trigger
+from .web._deps import ActiveSettings, Agent, WhatsAppService
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,9 @@ router = APIRouter(prefix="/webhook", tags=["webhooks"])
 _echo_guard = EchoGuard(ttl=10.0)
 
 
-async def _handle_self_chat(text: str, remote_jid: str, payload: dict, request: Request) -> dict:
+async def _handle_self_chat(
+    text: str, remote_jid: str, payload: dict, agent: Agent, whatsapp_action: WhatsAppService
+) -> dict:
     """Process a self-chat trigger message (fromMe=True with Niles trigger)."""
     if not is_niles_trigger(text):
         return {"status": "ignored", "reason": "own message without trigger"}
@@ -36,7 +39,6 @@ async def _handle_self_chat(text: str, remote_jid: str, payload: dict, request: 
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="whatsapp")
 
     instance_for_reply = payload.get("instance")
-    agent = request.app.state.agent
     event = {
         "type": "whatsapp",
         "from": chat_id,
@@ -51,7 +53,6 @@ async def _handle_self_chat(text: str, remote_jid: str, payload: dict, request: 
     try:
         response_text = await agent.process_event(event)
         if response_text:
-            whatsapp_action = request.app.state.whatsapp_action
             result = await whatsapp_action.send_message(
                 to=remote_jid,
                 text=response_text,
@@ -70,7 +71,13 @@ async def _handle_self_chat(text: str, remote_jid: str, payload: dict, request: 
 
 
 @router.post("/whatsapp", response_model=None)
-async def whatsapp_webhook(request: Request, token: str = Query(default="")) -> dict | JSONResponse:
+async def whatsapp_webhook(
+    request: Request,
+    settings: ActiveSettings,
+    agent: Agent,
+    whatsapp_action: WhatsAppService,
+    token: str = Query(default=""),
+) -> dict | JSONResponse:
     """
     Evolution API webhook handler.
 
@@ -79,7 +86,6 @@ async def whatsapp_webhook(request: Request, token: str = Query(default="")) -> 
     Returns 401 for auth failures, 200 for all other cases to prevent
     retry-spam from Evolution.
     """
-    settings = request.app.state.settings
     expected = settings.webhook_token
     if not token or len(token) > 256 or not hmac.compare_digest(token, expected):
         logger.warning("Webhook request with invalid or missing token")
@@ -122,7 +128,7 @@ async def whatsapp_webhook(request: Request, token: str = Query(default="")) -> 
 
     # --- Self-Chat Trigger Logic ---
     if is_from_me:
-        return await _handle_self_chat(text, remote_jid, payload, request)
+        return await _handle_self_chat(text, remote_jid, payload, agent, whatsapp_action)
 
     # --- Group messages: ignore (not supported yet) ---
     if remote_jid.endswith("@g.us"):

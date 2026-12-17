@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Shared type definitions for Niles Core.
 
-Provides TypedDicts for store return types and a typed Protocol for app.state
+Provides TypedDicts for store return types and a typed Protocol for Signal
 so mypy can verify attribute access without runtime overhead.
 """
 
@@ -10,20 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 if TYPE_CHECKING:
-    import asyncpg
-
-    from niles.actions.admin import AdminAction
     from niles.actions.signal import SignalAction
-    from niles.actions.whatsapp import WhatsAppAction
     from niles.agent.core import NilesAgent
     from niles.config import Settings
-    from niles.http_clients import HttpClients
-    from niles.settings_store import SettingsStore
     from niles.signal_store import SignalMessageStore
-    from niles.user_store import UserStore
-    from niles.vikunja_provisioning import VikunjaProvisioner
-    from niles.vikunja_store import VikunjaCredentialStore
-    from niles.whatsapp_store import WhatsAppSessionStore
 
 
 # ---------------------------------------------------------------------------
@@ -141,23 +131,14 @@ class ProjectInfo(TypedDict):
 
 
 # ---------------------------------------------------------------------------
-# AppState Protocol
+# Signal listener
 # ---------------------------------------------------------------------------
 
 
-class AppState(Protocol):
-    """Typed protocol for app.state attributes set in main.py lifespan."""
+class SignalContext(Protocol):
+    """Startup dependencies used by the Signal listener."""
 
     settings: Settings
-    pool: asyncpg.Pool
     agent: NilesAgent
-    whatsapp_action: WhatsAppAction
-    settings_store: SettingsStore
-    user_store: UserStore
-    admin_action: AdminAction
-    wa_store: WhatsAppSessionStore
-    vikunja_store: VikunjaCredentialStore
-    vikunja_provisioner: VikunjaProvisioner | None
     signal_action: SignalAction | None
     signal_store: SignalMessageStore | None
-    http_clients: HttpClients

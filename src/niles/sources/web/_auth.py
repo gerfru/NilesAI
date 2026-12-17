@@ -29,6 +29,8 @@ from ._core import (
     templates,
 )
 
+from ._deps import ActiveSettings, GoogleClient, Provisioner, SessionDep, Users
+
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
 
 logger = logging.getLogger(__name__)
@@ -69,16 +71,15 @@ def _record_login_attempt(client_ip: str) -> None:
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request) -> Response:
+async def login_page(request: Request, settings: ActiveSettings, user_store: Users) -> Response:
     """Login page: Google OAuth button and/or email+password form."""
-    user_store = getattr(request.app.state, "user_store", None)
-    pw_users_exist = await user_store.has_password_users() if user_store else False
+    pw_users_exist = await user_store.has_password_users()
     return templates.TemplateResponse(
         request,
         "login.html",
         {
             "error": None,
-            "google_configured": _google_configured(request),
+            "google_configured": _google_configured(settings),
             "password_users_exist": pw_users_exist,
         },
     )
@@ -87,16 +88,19 @@ async def login_page(request: Request) -> Response:
 @router.post("/login")
 async def login_submit(
     request: Request,
+    auth: SessionDep,
+    settings: ActiveSettings,
+    provisioner: Provisioner,
     email: str = Form(...),
     password: str = Form(...),
 ) -> Response:
     """Validate email + password and set session cookie."""
     client_ip = request.client.host if request.client else "unknown"
-    user_store = request.app.state.user_store
+    user_store = auth.users
     pw_users_exist = await user_store.has_password_users()
 
     ctx = {
-        "google_configured": _google_configured(request),
+        "google_configured": _google_configured(settings),
         "password_users_exist": pw_users_exist,
     }
 
@@ -135,10 +139,10 @@ async def login_submit(
     # Update last_login
     await user_store.update_last_login(user["id"])
 
-    await _maybe_provision_vikunja(request, user["id"], user["email"], password=password)
+    await _maybe_provision_vikunja(provisioner, user["id"], user["email"], password=password)
 
     response = RedirectResponse(url="/ui/chat", status_code=303)
-    _create_session_cookie(request, response, user)
+    _create_session_cookie(request, auth, response, user)
     _set_csrf_cookie(request, response)
     return response
 
@@ -147,14 +151,14 @@ async def login_submit(
 
 
 @router.get("/login/google")
-async def login_google(request: Request) -> Response:
+async def login_google(request: Request, settings: ActiveSettings) -> Response:
     """Redirect to Google OAuth consent screen."""
-    if not _google_configured(request):
+    if not _google_configured(settings):
         return RedirectResponse(url="/ui/login", status_code=303)
 
     state = secrets.token_urlsafe(32)
     try:
-        redirect_uri = _build_redirect_uri(request)
+        redirect_uri = _build_redirect_uri(settings)
     except ValueError:
         return templates.TemplateResponse(
             request,
@@ -165,7 +169,6 @@ async def login_google(request: Request) -> Response:
                 "password_users_exist": True,
             },
         )
-    settings = request.app.state.settings
 
     params = {
         "client_id": settings.google_client_id,
@@ -192,12 +195,16 @@ async def login_google(request: Request) -> Response:
 @router.get("/callback/google")
 async def callback_google(
     request: Request,
+    auth: SessionDep,
+    settings: ActiveSettings,
+    provisioner: Provisioner,
+    google_client: GoogleClient,
     code: str = "",
     state: str = "",
     error: str = "",
 ) -> Response:
     """Handle Google OAuth callback: exchange code, create/find user, set session."""
-    gc = _google_configured(request)
+    gc = _google_configured(settings)
 
     if error:
         logger.warning("Google OAuth error: %s", error)
@@ -228,9 +235,8 @@ async def callback_google(
             },
         )
 
-    settings = request.app.state.settings
     try:
-        redirect_uri = _build_redirect_uri(request)
+        redirect_uri = _build_redirect_uri(settings)
     except ValueError:
         return templates.TemplateResponse(
             request,
@@ -243,7 +249,6 @@ async def callback_google(
         )
 
     try:
-        google_client = request.app.state.http_clients.google_oauth
         # Exchange authorization code for tokens
         token_resp = await google_client.post(
             GOOGLE_TOKEN_URL,
@@ -336,8 +341,7 @@ async def callback_google(
             )
 
     # Create or update user in DB (returns None if deactivated)
-    user_store = request.app.state.user_store
-    user = await user_store.create_or_update(
+    user = await auth.users.create_or_update(
         email=email,
         display_name=userinfo.get("name", email),
         avatar_url=userinfo.get("picture"),
@@ -352,10 +356,10 @@ async def callback_google(
         )
     logger.info("Google login: %s (user_id=%d)", email, user["id"])
 
-    await _maybe_provision_vikunja(request, user["id"], email)
+    await _maybe_provision_vikunja(provisioner, user["id"], email)
 
     response = RedirectResponse(url="/ui/chat", status_code=303)
-    _create_session_cookie(request, response, user)
+    _create_session_cookie(request, auth, response, user)
     _set_csrf_cookie(request, response)
     response.delete_cookie("oauth_state")
     return response

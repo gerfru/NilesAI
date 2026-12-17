@@ -8,6 +8,7 @@ from itsdangerous import URLSafeTimedSerializer
 
 from niles.actions.notion_jobs import NotionJobs, NotionSetupAction
 from niles.config import Settings
+from niles.sources.web._deps import SessionAuth
 from niles.sources.web import (
     CSRF_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -85,6 +86,9 @@ def _make_request(
     )
     request.client.host = "127.0.0.1"
     request.url.scheme = "http"
+    request.auth = SessionAuth(
+        URLSafeTimedSerializer(request.app.state.settings.session_secret), request.app.state.user_store
+    )
     return request
 
 
@@ -102,14 +106,14 @@ def _csrf_headers():
 class TestNotionStatus:
     async def test_unauthenticated_returns_401(self):
         request = _make_request()
-        response = await notion_status(request, request.setup)
+        response = await notion_status(request, request.auth, request.setup)
         assert response.status_code == 401
 
     async def test_authenticated_returns_html(self):
         request = _make_request(cookies=_auth_cookies())
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            response = await notion_status(request, request.setup)
+            response = await notion_status(request, request.auth, request.setup)
         assert response.status_code == 200
 
     async def test_connected_shows_page_count(self):
@@ -128,7 +132,7 @@ class TestNotionStatus:
 
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            await notion_status(request, request.setup)
+            await notion_status(request, request.auth, request.setup)
 
         ctx = mock_tpl.TemplateResponse.call_args[0][2]
         assert ctx["connected"] is True
@@ -148,7 +152,7 @@ class TestNotionConnect:
         )
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            await notion_connect(request, request.setup, token="   ")
+            await notion_connect(request, request.auth, request.setup, token="   ")
 
         ctx = mock_tpl.TemplateResponse.call_args[0][2]
         assert ctx["connected"] is False
@@ -167,7 +171,7 @@ class TestNotionConnect:
             mock_sync.close = AsyncMock()
             mock_sync.test_connection = AsyncMock(return_value=(False, "Invalid API token"))
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            await notion_connect(request, request.setup, token="ntn_invalid")
+            await notion_connect(request, request.auth, request.setup, token="ntn_invalid")
 
         ctx = mock_tpl.TemplateResponse.call_args[0][2]
         assert ctx["connected"] is False
@@ -202,7 +206,7 @@ class TestNotionConnect:
             mock_sync_inst.test_connection = AsyncMock(return_value=(True, "Verbunden. 5+ Seiten zugaenglich."))
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
 
-            await notion_connect(request, request.setup, token="ntn_valid_token_here")
+            await notion_connect(request, request.auth, request.setup, token="ntn_valid_token_here")
 
         MockSync.assert_called_once_with(request.app.state.notion_store, "ntn_valid_token_here")
         settings_store.enable_notion.assert_awaited_once_with("ntn_valid_token_here")
@@ -211,7 +215,7 @@ class TestNotionConnect:
         assert not request.app.state.settings.feature_notion
         assert request.setup.agent.notion_retriever is None
         settings_store.get_all.return_value = {"feature_notion": True, "notion_token": "ntn_valid_token_here"}
-        response = await notion_status(request, request.setup)
+        response = await notion_status(request, request.auth, request.setup)
         assert "Neustart erforderlich" in response.body.decode()
         assert "ntn_valid_token_here" not in response.body.decode()
 
@@ -223,14 +227,14 @@ class TestNotionConnect:
         )
         request.app.state.notion_store.get_page_stats.return_value = {"cnt": 0, "last_sync": None}
         request.app.state.notion_store.get_embedding_stats.return_value = []
-        response = await notion_connect(request, request.setup, token="replacement")
+        response = await notion_connect(request, request.auth, request.setup, token="replacement")
         assert "zuerst" in response.body.decode()
         request.app.state.settings_store.enable_notion.assert_not_awaited()
 
     async def test_requires_csrf(self):
         # No CSRF headers
         request = _make_request(cookies=_auth_cookies())
-        response = await notion_connect(request, request.setup, token="ntn_test")
+        response = await notion_connect(request, request.auth, request.setup, token="ntn_test")
         # _require_auth_and_csrf should reject
         assert response is not None
 
@@ -264,7 +268,7 @@ class TestNotionDisconnect:
         assert not jobs.start(reembed=True)
         await asyncio.wait_for(started.wait(), timeout=1)
         await jobs.scheduled()
-        await notion_disconnect(request, request.setup)
+        await notion_disconnect(request, request.auth, request.setup)
         await jobs.close()
         assert not jobs.start()
         assert events == ["stopped", "closed", "cleared"]
@@ -292,7 +296,7 @@ class TestNotionDisconnect:
 
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            await notion_disconnect(request, request.setup)
+            await notion_disconnect(request, request.auth, request.setup)
 
         settings_store.disable_notion.assert_awaited_once()
         assert not request.app.state.settings.feature_notion
@@ -310,16 +314,16 @@ class TestNotionDisconnect:
     async def test_cleanup_failure_blocks_reconnect_across_restart_until_retry(self):
         request = _make_request(cookies=_auth_cookies(), headers=_csrf_headers(), agent=MagicMock())
         request.app.state.notion_store.clear_all.side_effect = RuntimeError("private detail")
-        response = await notion_disconnect(request, request.setup)
+        response = await notion_disconnect(request, request.auth, request.setup)
         assert "erneut versuchen" in response.body.decode()
         assert "private detail" not in response.body.decode()
 
         restarted = _make_request(cookies=_auth_cookies(), headers=_csrf_headers(), agent=MagicMock())
         restarted.app.state.settings_store.get_all.return_value = {"notion_cleanup_pending": True}
-        response = await notion_connect(restarted, restarted.setup, token="replacement")
+        response = await notion_connect(restarted, restarted.auth, restarted.setup, token="replacement")
         assert "Bereinigung" in response.body.decode()
         restarted.app.state.settings_store.enable_notion.assert_not_awaited()
-        response = await notion_disconnect(restarted, restarted.setup)
+        response = await notion_disconnect(restarted, restarted.auth, restarted.setup)
         restarted.app.state.notion_store.clear_all.assert_awaited_once()
         assert "erneut versuchen" not in response.body.decode()
 
@@ -336,7 +340,7 @@ class TestNotionSyncTrigger:
 
         with patch("niles.sources.web._notion.templates") as mock_tpl:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
-            await notion_sync_trigger(request, request.setup)
+            await notion_sync_trigger(request, request.auth, request.setup)
 
         ctx = mock_tpl.TemplateResponse.call_args[0][2]
         assert "nicht verfuegbar" in ctx["notion_error"]
@@ -365,7 +369,7 @@ class TestNotionSyncTrigger:
             mock_tpl.TemplateResponse.return_value = MagicMock(status_code=200)
             done = asyncio.Event()
             mock_embedder.embed_pending.side_effect = done.set
-            await notion_sync_trigger(request, request.setup)
+            await notion_sync_trigger(request, request.auth, request.setup)
             await asyncio.wait_for(done.wait(), timeout=1)
         mock_sync.sync_all.assert_awaited_once()
 
@@ -380,7 +384,7 @@ class TestNotionSearch:
             headers=_csrf_headers(),
         )
 
-        response = await notion_search(request, request.setup.agent, query="test")
+        response = await notion_search(request, request.auth, request.setup.agent, query="test")
 
         assert response.status_code == 404
 
@@ -400,7 +404,7 @@ class TestNotionSearch:
             notion_retriever=retriever,
         )
 
-        result = await notion_search(request, request.setup.agent, query="Niles")
+        result = await notion_search(request, request.auth, request.setup.agent, query="Niles")
 
         assert len(result["results"]) == 1
         assert result["results"][0]["page_title"] == "About"

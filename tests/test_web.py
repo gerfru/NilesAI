@@ -39,7 +39,14 @@ from niles.sources.web import (
 from niles.sources.web._auth import _login_attempts, _record_login_attempt
 from niles.sources.web._chat import _CHAT_PAGE_SIZE
 from niles.sources.web._core import _verify_csrf, _workspace_context
-from niles.sources.web._deps import Workspace, get_chats, get_notion_setup, get_settings_action, get_signal_action
+from niles.sources.web._deps import (
+    SessionAuth,
+    Workspace,
+    get_chats,
+    get_notion_setup,
+    get_settings_action,
+    get_signal_action,
+)
 
 CSRF_TOKEN = "test-csrf-token"
 _TEST_NILES_KEY = "test-niles-key"
@@ -134,7 +141,15 @@ def _make_request(
     request.app.state.http_clients = http_clients or MagicMock()
     request.client.host = client_ip
     request.url.scheme = "http"
+    request.auth = SessionAuth(
+        URLSafeTimedSerializer(request.app.state.settings.session_secret), request.app.state.user_store
+    )
     return request
+
+
+async def _login(request, email, password):
+    state = request.app.state
+    return await login_submit(request, request.auth, state.settings, state.vikunja_provisioner, email, password)
 
 
 def _navigation(state):
@@ -143,18 +158,27 @@ def _navigation(state):
 
 async def _chat_page(request):
     state = request.app.state
-    return await chat_page(request, _navigation(state), state.history, state.wa_store, state.whatsapp_action)
+    return await chat_page(
+        request, request.auth, _navigation(state), state.history, state.wa_store, state.whatsapp_action
+    )
 
 
 async def _send(request, message):
     state = request.app.state
-    return await chat_send(request, state.chat_store, state.agent, state.settings, message)
+    return await chat_send(request, request.auth, state.chat_store, state.agent, state.settings, message)
 
 
 async def _stream(request, message):
     state = request.app.state
     return await chat_stream(
-        request, state.chat_store, state.agent, state.settings, state.history, state.shutdown_event, message
+        request,
+        request.auth,
+        state.chat_store,
+        state.agent,
+        state.settings,
+        state.history,
+        state.shutdown_event,
+        message,
     )
 
 
@@ -176,27 +200,27 @@ def _csrf_headers():
 class TestWebAuth:
     def test_get_session_user_valid(self):
         request = _make_request(cookies={SESSION_COOKIE_NAME: _make_session_token()})
-        user = _get_session_user(request)
+        user = _get_session_user(request, request.auth)
         assert user is not None
         assert user["uid"] == 1
         assert user["email"] == "test@example.com"
 
     def test_get_session_user_invalid(self):
         request = _make_request(cookies={SESSION_COOKIE_NAME: "invalid-token"})
-        assert _get_session_user(request) is None
+        assert _get_session_user(request, request.auth) is None
 
     def test_get_session_user_missing(self):
         request = _make_request(cookies={})
-        assert _get_session_user(request) is None
+        assert _get_session_user(request, request.auth) is None
 
     def test_get_session_user_too_long(self):
         request = _make_request(cookies={SESSION_COOKIE_NAME: "x" * 5000})
-        assert _get_session_user(request) is None
+        assert _get_session_user(request, request.auth) is None
 
     def test_get_session_user_wrong_secret(self):
         token = _make_session_token(secret="wrong-secret")
         request = _make_request(cookies={SESSION_COOKIE_NAME: token})
-        assert _get_session_user(request) is None
+        assert _get_session_user(request, request.auth) is None
 
     def test_verify_csrf_valid(self):
         request = _make_request(
@@ -238,7 +262,7 @@ class TestWebAuth:
         _login_attempts.clear()
         with patch("niles.sources.web._auth._ph") as mock_ph:
             mock_ph.verify.return_value = True
-            response = await login_submit(request, email="test@example.com", password="correct")
+            response = await _login(request, email="test@example.com", password="correct")
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/chat"
         _login_attempts.clear()
@@ -260,7 +284,7 @@ class TestWebAuth:
         _login_attempts.clear()
         with patch("niles.sources.web._auth._ph") as mock_ph:
             mock_ph.verify.side_effect = VerifyMismatchError()
-            response = await login_submit(request, email="test@example.com", password="wrong")
+            response = await _login(request, email="test@example.com", password="wrong")
         assert response.status_code == 401
         _login_attempts.clear()
 
@@ -272,7 +296,7 @@ class TestWebAuth:
         request = _make_request(user_store=user_store, client_ip="10.1.0.3")
         _login_attempts.clear()
         with patch("niles.sources.web._auth._ph") as mock_ph:
-            response = await login_submit(request, email="nobody@test.com", password="test")
+            response = await _login(request, email="nobody@test.com", password="test")
         assert response.status_code == 401
         # Dummy hash called for timing defense
         mock_ph.hash.assert_called_once()
@@ -294,7 +318,7 @@ class TestWebAuth:
         request = _make_request(user_store=user_store, client_ip="10.1.0.4")
         _login_attempts.clear()
         with patch("niles.sources.web._auth._ph"):
-            response = await login_submit(request, email="google@example.com", password="test")
+            response = await _login(request, email="google@example.com", password="test")
         assert response.status_code == 401
         _login_attempts.clear()
 
@@ -308,9 +332,9 @@ class TestWebAuth:
         with patch("niles.sources.web._auth._ph"):
             # 5 failed attempts should exhaust the limit
             for _ in range(5):
-                await login_submit(request, email="x@x.com", password="wrong")
+                await _login(request, email="x@x.com", password="wrong")
             # 6th attempt should be rate-limited
-            response = await login_submit(request, email="x@x.com", password="wrong")
+            response = await _login(request, email="x@x.com", password="wrong")
         assert response.status_code == 429
         _login_attempts.clear()
 
@@ -347,7 +371,9 @@ class TestWebAuth:
 
     async def test_settings_page_redirects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await settings_page(request, request.app.state.settings, request.app.state.settings_action)
+        response = await settings_page(
+            request, request.auth, request.app.state.settings, request.app.state.settings_action
+        )
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/login"
 
@@ -360,7 +386,7 @@ class TestWebAuth:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        user, error = await _require_auth_and_csrf(request)
+        user, error = await _require_auth_and_csrf(request, request.auth)
         assert user is None
         assert error is not None
         assert error.status_code == 401
@@ -380,7 +406,7 @@ class TestWebAuth:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        user, error = await _require_auth_and_csrf(request)
+        user, error = await _require_auth_and_csrf(request, request.auth)
         assert error is None
         assert user is not None
         assert user["uid"] == 1
@@ -403,7 +429,7 @@ class TestWebAuth:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        user, error = await _require_auth_and_csrf(request)
+        user, error = await _require_auth_and_csrf(request, request.auth)
         assert error is None
         assert user["is_admin"] is True
 
@@ -416,11 +442,14 @@ _B = "22222222-2222-2222-2222-222222222222"
 async def workspace():
     app = FastAPI()
     app.include_router(router)
-    app.state.settings = _make_settings(feature_notion=True)
-    app.state.user_store = None
     state = SimpleNamespace(
-        settings=app.state.settings, wa_store=None, whatsapp_action=AsyncMock(), shutdown_event=asyncio.Event()
+        settings=_make_settings(feature_notion=True),
+        wa_store=None,
+        whatsapp_action=AsyncMock(),
+        shutdown_event=asyncio.Event(),
     )
+    state.user_store = AsyncMock()
+    state.user_store.get_by_id.return_value = _TEST_USER
     app.state.ctx = state
     state.chat_store = AsyncMock()
     state.chat_store.get.return_value = {"project_id": _A}
@@ -444,7 +473,8 @@ class TestWorkspace:
     async def test_archive_uses_injected_store_and_signed_owner(self):
         app = FastAPI()
         app.include_router(router)
-        app.state.settings = _make_settings()
+        app.state.ctx = SimpleNamespace(settings=_make_settings(), user_store=AsyncMock())
+        app.state.ctx.user_store.get_by_id.return_value = _TEST_USER
         chats = AsyncMock()
         chats.archive.return_value = False
         app.dependency_overrides[get_chats] = lambda: chats
@@ -669,19 +699,19 @@ class TestChatEndpoints:
             chat_store=chat_store,
         )
 
-        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
+        response = await chat_clear(request, request.auth, request.app.state.chat_store, chat="web-user-1")
 
         chat_store.archive.assert_called_once_with(1, "web-user-1")
         assert response.headers.get("HX-Redirect") == "/ui/chat"
 
     async def test_chat_clear_rejects_without_cookie(self):
         request = _make_request(cookies={})
-        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
+        response = await chat_clear(request, request.auth, request.app.state.chat_store, chat="web-user-1")
         assert response.status_code == 401
 
     async def test_chat_clear_rejects_without_csrf(self):
         request = _make_request(cookies=_session_only_cookies())
-        response = await chat_clear(request, request.app.state.chat_store, chat="web-user-1")
+        response = await chat_clear(request, request.auth, request.app.state.chat_store, chat="web-user-1")
         assert response.status_code == 403
 
     async def test_chat_page_loads_history_paginated(self):
@@ -702,18 +732,17 @@ class TestChatEndpoints:
 
 async def _update(request, key, value):
     state = request.app.state
-    return await update_setting(request, state.settings, state.settings_action, state.agent, key, value)
+    return await update_setting(request, request.auth, state.settings, state.settings_action, state.agent, key, value)
 
 
 class TestSettingsEndpoints:
     async def test_integration_routes_resolve_dependencies(self):
         app = FastAPI()
         app.include_router(router)
-        app.state.settings = _make_settings()
-        app.state.user_store = AsyncMock()
-        app.state.user_store.get_by_id.return_value = _TEST_USER
         app.state.ctx = MagicMock()
-        app.state.ctx.settings = app.state.settings
+        app.state.ctx.settings = _make_settings()
+        app.state.ctx.user_store = AsyncMock()
+        app.state.ctx.user_store.get_by_id.return_value = _TEST_USER
         app.state.ctx.agent.notion_retriever = None
         action = AsyncMock()
         action.list_ollama_models.return_value = [{"name": "local-model", "selected": True}]
@@ -747,12 +776,12 @@ class TestSettingsEndpoints:
         assert "Neustart erforderlich" in response.body.decode()
         await _update(request, key="llm_model", value="new-model")
         assert not active.feature_search and active.llm_model == "new-model"
-        assert "Neustart erforderlich" in (await settings_page(request, active, action)).body.decode()
+        assert "Neustart erforderlich" in (await settings_page(request, request.auth, active, action)).body.decode()
         restarted = apply_overrides(active, stored)
         assert restarted.feature_search
         assert not await action.pending_changes(restarted)
         await _update(request, key="feature_search", value="false")
-        assert "Neustart erforderlich" not in (await settings_page(request, active, action)).body.decode()
+        assert "Neustart erforderlich" not in (await settings_page(request, request.auth, active, action)).body.decode()
 
     async def test_update_feature_flag(self):
         settings = _make_settings()
@@ -869,7 +898,7 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request, settings, request.app.state.settings_action)
+        response = await settings_page(request, request.auth, settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "secret123" not in body
@@ -883,7 +912,7 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request, settings, request.app.state.settings_action)
+        response = await settings_page(request, request.auth, settings, request.app.state.settings_action)
 
         body = response.body.decode()
         assert "(not set)" in body
@@ -912,7 +941,9 @@ class TestOllamaModelsEndpoint:
             settings_action=settings_action,
         )
 
-        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
+        response = await ollama_models(
+            request, request.auth, request.app.state.settings, request.app.state.settings_action
+        )
 
         body = response.body.decode()
         assert "llama3.1:8b" in body
@@ -932,7 +963,9 @@ class TestOllamaModelsEndpoint:
             settings_action=settings_action,
         )
 
-        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
+        response = await ollama_models(
+            request, request.auth, request.app.state.settings, request.app.state.settings_action
+        )
 
         body = response.body.decode()
         assert "llama3.1:8b" in body
@@ -940,7 +973,9 @@ class TestOllamaModelsEndpoint:
 
     async def test_rejects_unauthenticated(self):
         request = _make_request(cookies={})
-        response = await ollama_models(request, request.app.state.settings, request.app.state.settings_action)
+        response = await ollama_models(
+            request, request.auth, request.app.state.settings, request.app.state.settings_action
+        )
         assert response.status_code == 303  # redirect to login
 
 
@@ -1047,7 +1082,7 @@ class TestAdminEndpoints:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        user, error = await _require_admin(request)
+        user, error = await _require_admin(request, request.auth)
         assert error is None
         assert user is not None
         assert user["is_admin"] is True
@@ -1064,7 +1099,7 @@ class TestAdminEndpoints:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        user, error = await _require_admin(request)
+        user, error = await _require_admin(request, request.auth)
         assert user is None
         assert error is not None
         assert error.status_code == 403
@@ -1091,6 +1126,8 @@ class TestAdminEndpoints:
         )
         response = await admin_create_user(
             request,
+            request.auth,
+            request.app.state.admin_action,
             email="new@test.com",
             display_name="New User",
             password="secure1234",
@@ -1114,7 +1151,14 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_create_user(request, email="x@test.com", display_name="X", password="short")
+        response = await admin_create_user(
+            request,
+            request.auth,
+            request.app.state.admin_action,
+            email="x@test.com",
+            display_name="X",
+            password="short",
+        )
         assert response.status_code == 400
 
     async def test_admin_create_user_duplicate_email(self):
@@ -1135,7 +1179,14 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_create_user(request, email="dup@test.com", display_name="Dup", password="secure1234")
+        response = await admin_create_user(
+            request,
+            request.auth,
+            request.app.state.admin_action,
+            email="dup@test.com",
+            display_name="Dup",
+            password="secure1234",
+        )
         assert response.status_code == 409
 
     async def test_admin_create_user_rejects_non_admin(self):
@@ -1150,7 +1201,14 @@ class TestAdminEndpoints:
             headers=_csrf_headers(),
             user_store=user_store,
         )
-        response = await admin_create_user(request, email="x@test.com", display_name="X", password="secure1234")
+        response = await admin_create_user(
+            request,
+            request.auth,
+            request.app.state.admin_action,
+            email="x@test.com",
+            display_name="X",
+            password="secure1234",
+        )
         assert response.status_code == 403
 
     async def test_admin_deactivate_user_success(self):
@@ -1167,7 +1225,7 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_deactivate_user(request, user_id=5)
+        response = await admin_deactivate_user(request, request.auth, request.app.state.admin_action, user_id=5)
         assert response.status_code == 200
         admin_action.deactivate_user.assert_awaited_once_with(5, 1)
 
@@ -1186,7 +1244,7 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_deactivate_user(request, user_id=1)
+        response = await admin_deactivate_user(request, request.auth, request.app.state.admin_action, user_id=1)
         assert response.status_code == 400
 
     async def test_admin_reset_password_success(self):
@@ -1203,7 +1261,9 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_reset_password(request, user_id=5, password="newpassword123")
+        response = await admin_reset_password(
+            request, request.auth, request.app.state.admin_action, user_id=5, password="newpassword123"
+        )
         assert response.status_code == 200
         admin_action.reset_password.assert_awaited_once_with(5, "newpassword123")
 
@@ -1222,5 +1282,7 @@ class TestAdminEndpoints:
             user_store=user_store,
             admin_action=admin_action,
         )
-        response = await admin_reset_password(request, user_id=5, password="short")
+        response = await admin_reset_password(
+            request, request.auth, request.app.state.admin_action, user_id=5, password="short"
+        )
         assert response.status_code == 400

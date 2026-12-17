@@ -39,7 +39,6 @@ def _create_test_app(agent, pool) -> FastAPI:
     app.include_router(web_router)
 
     settings = _make_settings(session_secret=_TEST_SESSION_SECRET)
-    app.state.settings = settings
     app.state.ctx = SimpleNamespace(
         settings=settings,
         agent=agent,
@@ -47,15 +46,12 @@ def _create_test_app(agent, pool) -> FastAPI:
         chat_store=ChatStore(pool),
         shutdown_event=asyncio.Event(),
     )
-    app.state.settings_store = AsyncMock()
     # user_store.get_by_id returns a test user row
     user_store = AsyncMock()
     user_store.get_by_id = AsyncMock(return_value={"id": 1, "email": "test@test.com", "is_admin": True})
-    app.state.user_store = user_store
-    app.state.wa_store = None
-    app.state.vikunja_provisioner = None
-    app.state.http_clients = AsyncMock()
-    app.state.pool = pool
+    app.state.ctx.user_store = user_store
+    app.state.ctx.wa_store = None
+    app.state.ctx.vikunja_provisioner = None
 
     return app
 
