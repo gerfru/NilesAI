@@ -9,9 +9,11 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
+import asyncpg
 import httpx
 import pytest
 
+from niles.event_store import EventStore, EventWriteError
 from niles.sync.caldav import CalDAVSync, _escape_ical_text
 
 _TZ_VIENNA = ZoneInfo("Europe/Vienna")
@@ -104,7 +106,7 @@ def pool():
 @pytest.fixture
 def sync(pool):
     return CalDAVSync(
-        pool=pool,
+        events=EventStore(pool),
         caldav_url="https://dav.example.com/caldav/123/",
         auth=httpx.BasicAuth("testuser", "testpass"),
         timezone="Europe/Vienna",
@@ -114,7 +116,7 @@ def sync(pool):
 
 def _make_root_sync(pool, caldav_calendars=""):
     return CalDAVSync(
-        pool=pool,
+        events=EventStore(pool),
         caldav_url="https://dav.example.com/caldav/",
         auth=httpx.BasicAuth("testuser", "testpass"),
         timezone="Europe/Vienna",
@@ -188,7 +190,29 @@ class TestEscapeIcalText:
 
 
 class TestUpsertEvent:
-    async def test_upsert_executes_query(self, sync, pool):
+    async def test_series_failure_reaches_transaction_before_translation(self):
+        connection = MagicMock()
+        connection.execute = AsyncMock()
+        connection.executemany = AsyncMock(side_effect=asyncpg.PostgresError("failed"))
+        pool = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = connection
+        event = {
+            "caldav_uid": "series",
+            "rrule": "FREQ=DAILY",
+            "summary": "Daily",
+            "dtstart": datetime(2026, 2, 20, tzinfo=_TZ_VIENNA),
+            "dtend": None,
+            "all_day": True,
+            "description": "",
+            "location": "",
+            "caldav_url": "/daily.ics",
+        }
+        with pytest.raises(EventWriteError):
+            await EventStore(pool).save_occurrences(event, [dict(event, caldav_uid="series@20260220")], 42)
+        connection.execute.assert_awaited_once()
+        assert connection.transaction.return_value.__aexit__.await_args.args[0] is asyncpg.PostgresError
+
+    async def test_upsert_executes_query(self, pool):
         event = {
             "summary": "Test Event",
             "dtstart": datetime(2026, 2, 20, 14, 0, tzinfo=_TZ_VIENNA),
@@ -200,7 +224,7 @@ class TestUpsertEvent:
             "caldav_url": "/caldav/123/test.ics",
         }
 
-        await sync._upsert_event(event)
+        await EventStore(pool).upsert_event(event, None)
 
         pool.execute.assert_called_once()
         sql = pool.execute.call_args[0][0]
@@ -211,14 +235,6 @@ class TestUpsertEvent:
 
     async def test_upsert_includes_source_id(self, pool):
         """When source_id is set, it is included in the INSERT."""
-        sync_with_source = CalDAVSync(
-            pool=pool,
-            caldav_url="https://dav.example.com/caldav/",
-            auth=httpx.BasicAuth("u", "p"),
-            timezone="Europe/Vienna",
-            client=AsyncMock(),
-            source_id=42,
-        )
         event = {
             "summary": "Sourced Event",
             "dtstart": datetime(2026, 2, 20, 14, 0, tzinfo=_TZ_VIENNA),
@@ -230,13 +246,22 @@ class TestUpsertEvent:
             "caldav_url": "/test.ics",
         }
 
-        await sync_with_source._upsert_event(event)
+        await EventStore(pool).upsert_event(event, 42)
 
         args = pool.execute.call_args[0]
         assert 42 in args  # source_id should be passed
 
 
 class TestSyncEvents:
+    async def test_write_failure_does_not_skip_next_collection(self, sync, pool):
+        pool.execute.side_effect = [asyncpg.PostgresError("failed"), "INSERT 0 1"]
+        with (
+            patch.object(sync, "_get_sync_collections", return_value=["first", "second"]),
+            patch.object(sync, "_report_time_range", return_value=[(SAMPLE_ICS_FULL, "/event.ics")]),
+        ):
+            assert await sync.sync_events() == 1
+        assert pool.execute.await_count == 2
+
     async def test_full_sync_flow(self, sync, pool):
         with (
             patch.object(
@@ -253,12 +278,11 @@ class TestSyncEvents:
                     (SAMPLE_ICS_FULL, "/caldav/123/event1.ics"),
                 ],
             ),
-            patch.object(sync, "_upsert_event") as mock_upsert,
         ):
             count = await sync.sync_events()
 
         assert count == 1
-        mock_upsert.assert_called_once()
+        pool.execute.assert_awaited_once()
 
     async def test_sync_skips_invalid_events(self, sync, pool):
         with (
@@ -277,12 +301,11 @@ class TestSyncEvents:
                     (SAMPLE_ICS_NO_SUMMARY, "/caldav/123/bad.ics"),
                 ],
             ),
-            patch.object(sync, "_upsert_event") as mock_upsert,
         ):
             count = await sync.sync_events()
 
         assert count == 1
-        mock_upsert.assert_called_once()
+        pool.execute.assert_awaited_once()
 
     async def test_sync_returns_zero_on_discovery_failure(self, sync):
         with patch.object(sync, "_get_sync_collections", side_effect=OSError("Network")):

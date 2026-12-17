@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from niles.contact_store import ContactStore
+from niles.event_store import EventStore
 from niles.network import is_private_host, resolve_public_ip
 
 
@@ -99,7 +100,7 @@ class TestCalendarManagerSSRF:
         pool = AsyncMock()
         settings = AsyncMock()
         settings.caldav_url = ""
-        mgr = CalendarSourceManager(pool, settings, client=AsyncMock())
+        mgr = CalendarSourceManager(EventStore(pool), settings, client=AsyncMock())
 
         with pytest.raises(ValueError, match="Interne Adressen"):
             await mgr.add_source(
@@ -113,7 +114,7 @@ class TestCalendarManagerSSRF:
         pool = AsyncMock()
         settings = AsyncMock()
         settings.caldav_url = ""
-        mgr = CalendarSourceManager(pool, settings, client=AsyncMock())
+        mgr = CalendarSourceManager(EventStore(pool), settings, client=AsyncMock())
 
         with pytest.raises(ValueError, match="Interne Adressen"):
             await mgr.add_source(
@@ -127,7 +128,7 @@ class TestCalendarManagerSSRF:
         pool = AsyncMock()
         settings = AsyncMock()
         settings.caldav_url = ""
-        mgr = CalendarSourceManager(pool, settings, client=AsyncMock())
+        mgr = CalendarSourceManager(EventStore(pool), settings, client=AsyncMock())
 
         with pytest.raises(ValueError, match="HTTPS"):
             await mgr.add_source(

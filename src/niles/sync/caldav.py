@@ -9,9 +9,9 @@ import defusedxml.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import asyncpg
 import httpx
 
+from niles.event_store import EventStore, EventWriteError
 from niles.http_retry import retry_http
 
 from .ical_parser import expand_recurring_event, parse_icalendar
@@ -52,78 +52,6 @@ def _escape_ical_text(text: str) -> str:
     )
 
 
-_UPSERT_EVENT_SQL = """
-    INSERT INTO events (
-        summary, dtstart, dtend, all_day,
-        description, location, caldav_uid, caldav_url,
-        source_id, transp, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-    ON CONFLICT (caldav_uid) DO UPDATE SET
-        summary = EXCLUDED.summary,
-        dtstart = EXCLUDED.dtstart,
-        dtend = EXCLUDED.dtend,
-        all_day = EXCLUDED.all_day,
-        description = EXCLUDED.description,
-        location = EXCLUDED.location,
-        caldav_url = EXCLUDED.caldav_url,
-        source_id = EXCLUDED.source_id,
-        transp = EXCLUDED.transp,
-        updated_at = NOW()
-"""
-
-
-async def upsert_event(pool: asyncpg.Pool, event: dict, source_id: int | None) -> None:
-    """Insert or update an event by caldav_uid (shared by CalDAVSync + CalendarSourceManager)."""
-    await pool.execute(
-        _UPSERT_EVENT_SQL,
-        event["summary"],
-        event["dtstart"],
-        event["dtend"],
-        event["all_day"],
-        event["description"],
-        event["location"],
-        event["caldav_uid"],
-        event["caldav_url"],
-        source_id,
-        event.get("transp", "OPAQUE"),
-    )
-
-
-async def cleanup_recurring_occurrences(
-    pool: asyncpg.Pool,
-    master_uid: str,
-    source_id: int | None = None,
-) -> int:
-    """Delete old expanded occurrences and the master row for a recurring event.
-
-    Returns number of rows deleted. Uses master_uid to match:
-    - The master event row (caldav_uid = master_uid)
-    - All expanded occurrence rows (caldav_uid LIKE 'master_uid@%')
-    """
-    # Escape SQL LIKE wildcards in the UID to prevent unintended matches
-    escaped = master_uid.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    like_pattern = f"{escaped}@%"
-
-    if source_id is not None:
-        result = await pool.execute(
-            "DELETE FROM events WHERE source_id = $1 AND (caldav_uid = $2 OR caldav_uid LIKE $3 ESCAPE '\\')",
-            source_id,
-            master_uid,
-            like_pattern,
-        )
-    else:
-        result = await pool.execute(
-            "DELETE FROM events WHERE caldav_uid = $1 OR caldav_uid LIKE $2 ESCAPE '\\'",
-            master_uid,
-            like_pattern,
-        )
-    # asyncpg returns "DELETE N"
-    deleted = int(result.split()[-1]) if result else 0
-    if deleted:
-        logger.debug("Cleaned up %d old occurrences for %s", deleted, master_uid)
-    return deleted
-
-
 class CalDAVSync:
     """Syncs calendar events from a CalDAV server to PostgreSQL.
 
@@ -140,7 +68,7 @@ class CalDAVSync:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        events: EventStore,
         caldav_url: str,
         auth: httpx.Auth | None,
         timezone: str,
@@ -148,7 +76,7 @@ class CalDAVSync:
         caldav_calendars: str = "",
         source_id: int | None = None,
     ):
-        self.pool = pool
+        self._events = events
         self.caldav_url = caldav_url
         self.auth = auth
         self.tz = ZoneInfo(timezone)
@@ -201,16 +129,9 @@ class CalDAVSync:
                             window_start,
                             window_end,
                         )
-                        if event.get("rrule"):
-                            await cleanup_recurring_occurrences(
-                                self.pool,
-                                event["caldav_uid"],
-                                self.source_id,
-                            )
-                        for occ in expanded:
-                            await self._upsert_event(occ)
-                            count += 1
-            except httpx.HTTPError, OSError, ValueError, asyncpg.PostgresError:
+                        await self._events.save_occurrences(event, expanded, self.source_id)
+                        count += len(expanded)
+            except httpx.HTTPError, OSError, ValueError, EventWriteError:
                 logger.exception("REPORT failed for %s", col_url)
 
         logger.info("Synced %d events (range: %s to %s)", count, start_str, end_str)
@@ -366,10 +287,6 @@ class CalDAVSync:
             return None
         return xml
 
-    async def _upsert_event(self, event: dict) -> None:
-        """Insert or update an event by caldav_uid."""
-        await upsert_event(self.pool, event, self.source_id)
-
     async def _resolve_write_collection(self) -> str:
         """Return a collection URL suitable for creating events.
 
@@ -460,7 +377,7 @@ class CalDAVSync:
             "caldav_uid": uid,
             "caldav_url": put_url,
         }
-        await self._upsert_event(event_data)
+        await self._events.upsert_event(event_data, self.source_id)
 
         logger.info("Created event '%s' at %s", summary, dtstart_str)
         return {

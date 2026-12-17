@@ -3,7 +3,6 @@
 
 import logging
 
-import asyncpg
 from fastapi import Form, Request, Response
 from fastapi.responses import HTMLResponse
 
@@ -112,16 +111,6 @@ async def calendar_source_add(
             auth_user=auth_user.strip() or None,
             auth_password=auth_password or None,
             user_id=uid,
-        )
-    except asyncpg.UniqueViolationError:
-        sources = await manager.get_sources(user_id=uid)
-        return templates.TemplateResponse(
-            request,
-            "fragments/calendar_sources.html",
-            {
-                "sources": sources,
-                "error": "Diese Quelle existiert bereits.",
-            },
         )
     except ValueError as exc:
         sources = await manager.get_sources(user_id=uid)

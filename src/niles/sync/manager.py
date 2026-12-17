@@ -8,10 +8,10 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
-import asyncpg
 import httpx
 from cryptography.fernet import InvalidToken
 
+from niles.event_store import EventStore
 from niles.http_retry import retry_http
 from niles.network import is_private_host
 from niles.redaction import redact_credentials
@@ -24,8 +24,6 @@ from .caldav import (
     CalDAVSync,
     _SYNC_DAYS_FUTURE,
     _SYNC_DAYS_PAST,
-    cleanup_recurring_occurrences,
-    upsert_event,
 )
 from .ical_parser import expand_recurring_event, parse_icalendar
 
@@ -40,7 +38,6 @@ class CalendarSourceManager:
 
     Responsibilities:
     - CRUD for calendar_sources table
-    - Schema migrations (calendar_sources + events.source_id)
     - Auto-migration of .env CalDAV config on first startup
     - Sync orchestration across all enabled sources
     - Event creation on writable sources
@@ -48,13 +45,13 @@ class CalendarSourceManager:
 
     def __init__(
         self,
-        pool: asyncpg.Pool,
+        events: EventStore,
         settings: Settings,
         client: httpx.AsyncClient,
         *,
         encryptor: FieldEncryptor | None = None,
     ) -> None:
-        self.pool = pool
+        self._events = events
         self.settings = settings
         self._client = client
         self._enc = encryptor
@@ -98,14 +95,7 @@ class CalendarSourceManager:
             raise ValueError(f"Unbekannter Typ: {source_type}")
 
         enc_password = self._enc.encrypt(auth_password) if self._enc and auth_password else auth_password
-        row = await self.pool.fetchrow(
-            """
-            INSERT INTO calendar_sources
-                (name, url, source_type, writable, auth_user, auth_password, user_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id, name, url, source_type, writable, enabled,
-                      last_synced, last_error, created_at, user_id
-            """,
+        row = await self._events.add_source(
             name,
             url,
             source_type,
@@ -114,22 +104,14 @@ class CalendarSourceManager:
             enc_password,
             user_id,
         )
+        if row is None:
+            raise ValueError("Diese Quelle existiert bereits.")
         logger.info("Added calendar source: %s (%s)", name, source_type)
-        return dict(row)
+        return row
 
     async def remove_source(self, source_id: int, user_id: int | None = None) -> bool:
-        """Remove a calendar source. Events are CASCADE-deleted.
-
-        When ``user_id`` is provided, only sources owned by that user can be
-        deleted (authorization check).  ``user_id=None`` bypasses the check
-        and is reserved for admin/system operations.
-        """
-        result = await self.pool.execute(
-            "DELETE FROM calendar_sources WHERE id = $1 AND ($2::integer IS NULL OR user_id = $2)",
-            source_id,
-            user_id,
-        )
-        removed = result == "DELETE 1"
+        """Disconnect an owned calendar source and its events."""
+        removed = await self._events.remove_source(source_id, user_id)
         if removed:
             logger.info("Removed calendar source %d", source_id)
         return removed
@@ -141,39 +123,10 @@ class CalendarSourceManager:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict]:
-        """List calendar sources, optionally filtered by user_id."""
-        rows = await self.pool.fetch(
-            """
-            SELECT id, name, url, source_type, writable, enabled,
-                   last_synced, last_error, created_at, user_id
-            FROM calendar_sources
-            WHERE ($3::integer IS NULL OR user_id = $3)
-            ORDER BY created_at
-            LIMIT $1 OFFSET $2
-            """,
-            limit,
-            offset,
-            user_id,
-        )
-        return [dict(r) for r in rows]
+        return await self._events.get_sources(user_id, limit, offset)
 
     async def get_writable_source(self, user_id: int | None = None) -> dict | None:
-        """Return the first enabled, writable calendar source for the user.
-
-        ``user_id=None`` skips the ownership filter (admin/system use).
-        """
-        row = await self.pool.fetchrow(
-            """
-            SELECT id, name, url, source_type, auth_user, auth_password
-            FROM calendar_sources
-            WHERE writable = TRUE AND enabled = TRUE
-              AND ($1::integer IS NULL OR user_id = $1)
-            ORDER BY created_at
-            LIMIT 1
-            """,
-            user_id,
-        )
-        return dict(row) if row else None
+        return await self._events.get_writable_source(user_id)
 
     async def claim_orphan_sources(self, user_id: int) -> int:
         """Assign orphan sources (user_id IS NULL) to the given user.
@@ -186,11 +139,7 @@ class CalendarSourceManager:
         This is acceptable for the single-admin scenario; multi-admin setups
         should assign sources explicitly via the admin UI.
         """
-        result = await self.pool.execute(
-            "UPDATE calendar_sources SET user_id = $1 WHERE user_id IS NULL",
-            user_id,
-        )
-        count = int(result.split()[-1])  # "UPDATE N"
+        count = await self._events.claim_orphan_sources(user_id)
         if count > 0:
             logger.info("Claimed %d orphan calendar source(s) for user %d", count, user_id)
         return count
@@ -203,15 +152,9 @@ class CalendarSourceManager:
         This is a system-level background job (cron) — intentionally not
         filtered by user_id so that all users' calendars stay up to date.
         """
-        sources = await self.pool.fetch(
-            """
-            SELECT id, name, url, source_type, auth_user, auth_password
-            FROM calendar_sources WHERE enabled = TRUE
-            """
-        )
+        sources = await self._events.enabled_sources()
         total = 0
         for src in sources:
-            src = dict(src)
             try:
                 if src["source_type"] == "ics":
                     count = await self._sync_ics(src)
@@ -230,23 +173,10 @@ class CalendarSourceManager:
         return total
 
     async def sync_source(self, source_id: int, user_id: int | None = None) -> int | None:
-        """Sync a single source by ID. Returns event count, or None if not found.
-
-        ``user_id=None`` skips the ownership filter (admin/system use).
-        """
-        row = await self.pool.fetchrow(
-            """
-            SELECT id, name, url, source_type, auth_user, auth_password
-            FROM calendar_sources
-            WHERE id = $1 AND enabled = TRUE
-              AND ($2::integer IS NULL OR user_id = $2)
-            """,
-            source_id,
-            user_id,
-        )
-        if not row:
+        """Sync a single owned source, or return None if unavailable."""
+        src = await self._events.source_for_sync(source_id, user_id)
+        if not src:
             return None
-        src = dict(row)
         if src["source_type"] == "ics":
             return await self._sync_ics(src)
         if src["source_type"] == "caldav":
@@ -279,7 +209,7 @@ class CalendarSourceManager:
         try:
             ics_text = await self._fetch_ics(url)
         except Exception as exc:
-            await self._set_error(source_id, str(exc))
+            await self._events.set_error(source_id, redact_credentials(str(exc))[:500])
             raise
         count = 0
 
@@ -293,17 +223,10 @@ class CalendarSourceManager:
                 # Prefix UID with source_id to avoid collision with CalDAV UIDs
                 event["caldav_uid"] = f"ics-{source_id}-{event['caldav_uid']}"
                 expanded = expand_recurring_event(event, window_start, window_end)
-                if event.get("rrule"):
-                    await cleanup_recurring_occurrences(
-                        self.pool,
-                        event["caldav_uid"],
-                        source_id,
-                    )
-                for occ in expanded:
-                    await self._upsert_event(occ, source_id)
-                    count += 1
+                await self._events.save_occurrences(event, expanded, source_id)
+                count += len(expanded)
 
-        await self._set_synced(source_id)
+        await self._events.set_synced(source_id)
         logger.info("  '%s': synced %d events", source["name"], count)
         return count
 
@@ -311,7 +234,7 @@ class CalendarSourceManager:
         """Sync a CalDAV source using CalDAVSync."""
         auth = self._build_auth(source)
         sync = CalDAVSync(
-            pool=self.pool,
+            events=self._events,
             caldav_url=source["url"],
             auth=auth,
             timezone=self.settings.timezone,
@@ -320,10 +243,10 @@ class CalendarSourceManager:
         )
         try:
             count = await sync.sync_events()
-            await self._set_synced(source["id"])
+            await self._events.set_synced(source["id"])
             return count
         except Exception as exc:
-            await self._set_error(source["id"], str(exc))
+            await self._events.set_error(source["id"], redact_credentials(str(exc))[:500])
             raise
 
     def _build_auth(self, source: dict) -> httpx.Auth | None:
@@ -356,7 +279,7 @@ class CalendarSourceManager:
         """Create an event on a writable CalDAV source."""
         auth = self._build_auth(source)
         sync = CalDAVSync(
-            pool=self.pool,
+            events=self._events,
             caldav_url=source["url"],
             auth=auth,
             timezone=self.settings.timezone,
@@ -373,29 +296,9 @@ class CalendarSourceManager:
 
     # --- Helpers ---
 
-    async def _upsert_event(self, event: dict, source_id: int) -> None:
-        """Insert or update an ICS event."""
-        await upsert_event(self.pool, event, source_id)
-
-    async def _set_synced(self, source_id: int) -> None:
-        """Update last_synced timestamp, clear error."""
-        await self.pool.execute(
-            "UPDATE calendar_sources SET last_synced = NOW(), last_error = NULL WHERE id = $1",
-            source_id,
-        )
-
-    async def _set_error(self, source_id: int, error_msg: str) -> None:
-        """Store sync error message (credentials stripped)."""
-        sanitized = redact_credentials(error_msg)[:500]
-        await self.pool.execute(
-            "UPDATE calendar_sources SET last_error = $1 WHERE id = $2",
-            sanitized,
-            source_id,
-        )
-
     async def _migrate_env_source(self) -> None:
         """Auto-migrate .env CalDAV config to calendar_sources on first startup."""
-        count = await self.pool.fetchval("SELECT COUNT(*) FROM calendar_sources")
+        count = await self._events.source_count()
         if count > 0:
             return  # Already have sources
 
