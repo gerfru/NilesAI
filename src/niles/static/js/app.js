@@ -171,7 +171,8 @@ async function handleChatSubmit(form) {
                 "X-CSRF-Token": getCookie("niles_csrf"),
             },
             body: "message=" + encodeURIComponent(message)
-                + _getToggleParam(form, "web_search") + _getToggleParam(form, "notion_search"),
+                + _getToggleParam(form, "web_search") + _getToggleParam(form, "notion_search")
+                + _getToggleParam(form, "chat"),
             signal: chatAbortController.signal,
         });
 
@@ -318,6 +319,23 @@ document.body.addEventListener("htmx:configRequest", function(evt) {
     if (token) {
         evt.detail.headers["X-CSRF-Token"] = token;
     }
+});
+
+/* Chat rename: prompt for a new title, PATCH, swap the sidebar list (CSP-safe) */
+document.body.addEventListener("click", function(evt) {
+    const btn = evt.target.closest("[data-rename-chat]");
+    if (!btn) return;
+    const chatId = btn.getAttribute("data-rename-chat");
+    const current = btn.getAttribute("data-chat-title") || "";
+    const title = window.prompt("Chat umbenennen:", current);
+    if (title === null) return;
+    const trimmed = title.trim();
+    if (!trimmed || trimmed === current) return;
+    htmx.ajax("PATCH", "/ui/api/chats/" + encodeURIComponent(chatId), {
+        values: { title: trimmed },
+        target: "#chat-list",
+        swap: "outerHTML",
+    });
 });
 
 /* Thinking indicator + loading aria-busy on submit buttons (non-chat htmx) */

@@ -18,6 +18,7 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from niles.types import AppState
 
 if TYPE_CHECKING:
+    from niles.chat_store import ChatStore
     from niles.config import Settings
     from niles.types import WhatsAppSession
     from niles.whatsapp_store import WhatsAppSessionStore
@@ -269,8 +270,26 @@ async def _require_admin_page(
 
 
 def _user_chat_id(user: dict) -> str:
-    """Per-user chat ID for conversation history."""
+    """Legacy per-user web chat key (backfilled as the user's first chat in 013)."""
     return f"web-user-{user['uid']}"
+
+
+async def _resolve_active_chat(chat_store: "ChatStore", user: dict, chat_param: str | None) -> str:
+    """Resolve the active web chat for a user to a conversations.chat_id.
+
+    Honors an explicit ``chat`` param only if it belongs to the user (ownership
+    guard); otherwise falls back to the most recently active chat, or lazily
+    creates one for brand-new users.
+    """
+    uid = user["uid"]
+    if chat_param:
+        chat = await chat_store.get(uid, chat_param)
+        if chat:
+            return chat["chat_id"]
+    chats = await chat_store.list_for_user(uid)
+    if chats:
+        return chats[0]["chat_id"]
+    return await chat_store.create(uid)
 
 
 async def _maybe_provision_vikunja(request: Request, user_id: int, email: str, *, password: str | None = None) -> None:
@@ -294,10 +313,15 @@ async def _resolve_channel(
     wa_store: "WhatsAppSessionStore | None",
     wa_session: "WhatsAppSession | None" = None,
     signal_phone: str = "",
+    *,
+    chat_store: "ChatStore | None" = None,
+    chat_param: str | None = None,
 ) -> tuple[str, bool]:
     """Resolve channel name to (chat_id, readonly).
 
-    Returns web-chat as fallback for unknown/invalid channels.
+    For the web channel the active chat is resolved via ``chat_store`` (honoring
+    ``chat_param``); WhatsApp/Signal stay single read-only self-chats. Falls back
+    to the legacy per-user web key when no chat_store is supplied.
     Accepts an optional pre-fetched wa_session to avoid duplicate DB queries.
     """
     if channel == "whatsapp":
@@ -311,6 +335,8 @@ async def _resolve_channel(
     if channel == "signal" and signal_phone:
         phone_digits = signal_phone.lstrip("+").replace(" ", "")
         return f"signal-self-{phone_digits}", True
+    if chat_store is not None:
+        return await _resolve_active_chat(chat_store, user, chat_param), False
     return _user_chat_id(user), False
 
 
