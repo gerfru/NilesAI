@@ -37,6 +37,20 @@ class TestMemoryStore:
         sql = pool.execute.call_args[0][0]
         assert "ON CONFLICT" in sql
 
+    async def test_presence_distinguishes_null_from_missing(self, store, pool):
+        pool.fetchrow.side_effect = [None, {"value": "null"}]
+        assert await store.get_with_presence(_UID, "key") == (False, None)
+        assert await store.get_with_presence(_UID, "key") == (True, None)
+
+    async def test_conditional_save_refuses_stale_values(self, store, pool):
+        pool.fetchrow.return_value = None
+        assert not await store.set_if_unchanged(42, "key", "new", True, "old")
+        query, *args = pool.fetchrow.await_args.args
+        assert "value = $4::jsonb" in query
+        assert args == [42, "key", '"new"', '"old"']
+        assert not await store.set_if_unchanged(42, "key", "new", False, None)
+        assert "ON CONFLICT (user_id, key) DO NOTHING" in pool.fetchrow.await_args.args[0]
+
     async def test_delete_returns_true(self, store, pool):
         pool.execute.return_value = "DELETE 1"
         result = await store.delete(_UID, "key1")
@@ -122,6 +136,27 @@ class TestConversationHistory:
     @pytest.fixture
     def history(self, pool):
         return ConversationHistory(pool)
+
+    async def test_bad_links_and_extra_fields_never_reach_web_history(self, history, pool):
+        values = [
+            {"kind": "web", "title": "Titel", "url": url, "snippet": "private"}
+            for url in (
+                "https://example.org",
+                "javascript:alert(1)",
+                "https://a:b@example.org",
+                "http://[invalid",
+                "https://example.org/?access_token=secret",
+                "https://example.org/#token=secret",
+                "https://example.org/\\bad",
+            )
+        ]
+        pool.fetch.return_value = [
+            {"role": "assistant", "content": "Neu", "created_at": None, "sources": json.dumps(values)},
+            {"role": "assistant", "content": "Alt", "created_at": None, "sources": None},
+        ]
+        old, new = await history.get_recent("chat", user_id=1)
+        assert "sources" not in old
+        assert new["sources"] == [{"kind": "web", "title": "Titel", "url": "https://example.org"}]
 
     async def test_add_message(self, history, pool):
         await history.add_message("user123", "user", "Hello")

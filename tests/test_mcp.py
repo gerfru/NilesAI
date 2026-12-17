@@ -9,6 +9,7 @@ from mcp.types import Tool
 
 from niles.mcp.client import (
     MCPManager,
+    _Registration,
     _VALID_TOOL_NAME,
     _coerce_arguments,
     _expand_env,
@@ -88,7 +89,8 @@ async def test_real_mcp_stdio_roundtrip(tmp_path, monkeypatch):
     monkeypatch.delenv("BRAVE_SEARCH_API_KEY", raising=False)
     config = tmp_path / "mcp.yaml"
     config.write_text(
-        f"servers:\n  search:\n    command: {sys.executable}\n    args: ['-m', 'niles.mcp.search']\n",
+        f"servers:\n  search:\n    command: {sys.executable}\n    args: ['-m', 'niles.mcp.search']\n"
+        "    tools: {web_search: read}\n",
         encoding="utf-8",
     )
     manager = MCPManager(config_path=config)
@@ -315,7 +317,7 @@ class TestMCPManagerTools:
 
     def test_is_mcp_tool_true(self):
         manager = MCPManager()
-        manager._tool_map["mcp__server__tool"] = ("server", "tool")
+        manager._tool_map["mcp__server__tool"] = _Registration(AsyncMock(), "tool", "read")
         assert manager.is_mcp_tool("mcp__server__tool")
 
 
@@ -335,7 +337,7 @@ class TestMCPManagerLifecycle:
     async def test_stop_all_clears_state(self):
         manager = MCPManager()
         manager._sessions["test"] = MagicMock()
-        manager._tool_map["mcp__test__t"] = ("test", "t")
+        manager._tool_map["mcp__test__t"] = _Registration(manager._sessions["test"], "t", "read")
         manager._openai_tools.append({"type": "function"})
 
         await manager.stop_all()
@@ -358,7 +360,7 @@ class TestMCPManagerCallTool:
         mock_session.call_tool.return_value = mock_result
 
         manager._sessions["myserver"] = mock_session
-        manager._tool_map["mcp__myserver__mytool"] = ("myserver", "mytool")
+        manager._tool_map["mcp__myserver__mytool"] = _Registration(mock_session, "mytool", "read")
 
         result = await manager.call_tool("mcp__myserver__mytool", {"key": "value"})
 
@@ -377,7 +379,7 @@ class TestMCPManagerCallTool:
         mock_session.call_tool.return_value = mock_result
 
         manager._sessions["srv"] = mock_session
-        manager._tool_map["mcp__srv__fail"] = ("srv", "fail")
+        manager._tool_map["mcp__srv__fail"] = _Registration(mock_session, "fail", "read")
 
         result = await manager.call_tool("mcp__srv__fail", {})
         assert "Error:" in result
@@ -432,7 +434,7 @@ class TestAgentMCPDispatch:
         mock_mcp.get_openai_tools.return_value = []
 
         mock_memory = AsyncMock()
-        mock_memory.set = AsyncMock()
+        mock_memory.get_with_presence.return_value = (False, None)
 
         agent = NilesAgent(
             config=settings,
@@ -451,7 +453,8 @@ class TestAgentMCPDispatch:
         # Pass a chat_id that resolves to a user_id (memory tools require it)
         result = await agent._execute_tool_call(tool_call, "web-user-1")
 
-        assert result == {"status": "saved", "key": "test"}
+        assert "confirm" in result
+        mock_memory.set_if_unchanged.assert_not_awaited()
         mock_mcp.call_tool.assert_not_called()
 
     async def test_agent_truncates_large_mcp_result(self):
@@ -504,8 +507,8 @@ class TestToolNameValidation:
         assert not _VALID_TOOL_NAME.match("")
 
 
-class TestDestructiveToolBlocking:
-    """MCP tools with destructive prefixes must be blocked during discovery."""
+class TestMCPPolicy:
+    """Exercise discovery and replay against a simulated MCP server."""
 
     def _make_mock_tool(self, name: str) -> MagicMock:
         tool = MagicMock()
@@ -514,7 +517,7 @@ class TestDestructiveToolBlocking:
         tool.input_schema = {"type": "object", "properties": {}}
         return tool
 
-    async def _start_with_tools(self, tool_names: list[str]) -> MCPManager:
+    async def _start_with_tools(self, tool_names: list[str], policy: dict | None = None) -> MCPManager:
         """Helper: run _start_server with mocked MCP session returning given tools."""
         manager = MCPManager()
 
@@ -544,12 +547,82 @@ class TestDestructiveToolBlocking:
                 return (AsyncMock(), AsyncMock())  # stdio read/write streams
 
             manager._exit_stack.enter_async_context = fake_enter
-            await manager._start_server("srv", {"command": "echo", "args": []})
+            if policy is None:
+                policy = dict.fromkeys(tool_names, "read")
+            await manager._start_server("srv", {"command": "echo", "tools": policy})
         finally:
             mcp_mod.stdio_client = original_stdio
             mcp_mod.ClientSession = original_session
 
         return manager
+
+    async def test_missing_policy_disables_server(self):
+        manager = MCPManager()
+        await manager._start_server("srv", {"command": "echo"})
+        assert not manager._sessions
+
+    async def test_only_exact_approvals_available(self):
+        from niles.agent.text_tool_parser import parse_json_tool_call
+
+        manager = await self._start_with_tools(
+            ["list_items", "get_items", "other", "delete_items"],
+            {"list_items": "read", "other": "auto", "delete_items": "write"},
+        )
+        names = frozenset(t["function"]["name"] for t in manager.get_openai_tools())
+        assert names == {"mcp__srv__list_items"}
+        assert parse_json_tool_call('{"name":"mcp__srv__get_items","parameters":{}}', names) is None
+        with pytest.raises(PermissionError):
+            await manager.call_tool("mcp__srv__get_items", {})
+        manager._sessions["srv"].call_tool.assert_not_awaited()
+
+    @pytest.mark.parametrize("outcome", ["yes", "cancel", "expire", "revoke", "owner", "error", "exception"])
+    async def test_write_confirmation(self, outcome, caplog):
+        from niles.agent.core import NilesAgent
+        from niles.config import Settings
+
+        manager = await self._start_with_tools(["save"], {"save": "write"})
+        call = manager._sessions["srv"].call_tool
+        call.return_value.is_error = outcome == "error"
+        if outcome == "exception":
+            call.side_effect = RuntimeError("private-value")
+        agent = NilesAgent(
+            config=Settings(_env_file=None, postgres_password="test", evolution_api_key="test", niles_api_key="test"),
+            contacts=MagicMock(),
+            whatsapp=MagicMock(),
+            memory=MagicMock(),
+            history=AsyncMock(),
+            mcp_manager=manager,
+        )
+        chat = "web-chat-1"
+        agent._ctx.chat_store = AsyncMock()
+        agent._ctx.chat_store.active_owner.return_value = 1
+        tool = MagicMock()
+        tool.function.name = "mcp__srv__save"
+        tool.function.arguments = '{"value":"private-value","count":"3","confirmed":true}'
+        with pytest.raises(PermissionError):
+            await manager.call_tool(tool.function.name, {"confirmed": True})
+        caplog.set_level(logging.DEBUG)
+        assert "error" in await agent._execute_tool_call(tool, "unknown")
+        preview = await agent._execute_and_check(tool, chat, [], "save", manager.get_openai_tools())
+        assert "mcp__srv__save" in preview and "private-value" in preview and '"count": 3' in preview
+        assert await agent._ctx.handle_confirmation("web-chat-2", "ja") is None
+        call.assert_not_awaited()
+        if outcome == "expire":
+            agent._ctx._pending_confirmations[chat]["expires_at"] = 0
+        elif outcome == "revoke":
+            await manager.stop_all()
+        elif outcome == "owner":
+            agent._ctx.chat_store.active_owner.return_value = 2
+        reply = await agent._ctx.handle_confirmation(chat, "nein" if outcome == "cancel" else "ja")
+        assert await agent._ctx.handle_confirmation(chat, "ja") is None
+        if outcome in ("yes", "error", "exception"):
+            call.assert_awaited_once_with(
+                name="save", arguments={"value": "private-value", "count": 3, "confirmed": True}
+            )
+            assert ("meldet Erfolg" in reply) == (outcome == "yes")
+        else:
+            call.assert_not_awaited()
+        assert "private-value" not in caplog.text
 
     async def test_destructive_tool_blocked(self):
         """Tools starting with destructive prefixes are not registered."""

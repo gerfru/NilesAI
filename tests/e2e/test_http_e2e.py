@@ -144,6 +144,30 @@ class TestAuthFlow:
 
 
 class TestSSEStreaming:
+    async def test_notion_sources_survive_reload(self, pool_in_tx, seed_e2e_user):
+        agent = make_e2e_agent(pool_in_tx, FakeLLM([{"content": "Antwort"}]))
+        retriever = AsyncMock()
+        retriever.search.return_value = [
+            {"page_title": "Seite", "page_url": "https://notion.so/id", "chunk_text": "private snippet"}
+        ]
+        agent.set_notion_retriever(retriever)
+        app = _create_test_app(agent, pool_in_tx)
+        app.state.ctx.settings.feature_notion = True
+        app.state.ctx.whatsapp_action = None
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            cookies=_auth_cookies(seed_e2e_user),
+            headers=_csrf_headers(),
+        ) as client:
+            stream = await client.post("/ui/api/chat/stream", data={"message": "Frage", "notion_search": "true"})
+            done = json.loads(stream.text.strip().split("\n\n")[-1].removeprefix("data: "))
+            sources = [{"kind": "notion", "title": "Seite", "url": "https://notion.so/id"}]
+            assert done == {"type": "done", "sources": sources}
+            reload = await client.get("/ui/api/chat/history", params={"chat": stream.headers["X-Chat-ID"]})
+            assert 'href="https://notion.so/id"' in reload.text
+            assert "private snippet" not in reload.text
+
     async def test_sse_format(self, pool_in_tx, seed_e2e_user):
         """SSE events follow 'data: {json}\\n\\n' format."""
         fake = FakeLLM([{"content": "Antwort vom Butler."}])
@@ -180,7 +204,7 @@ class TestSSEStreaming:
             )
         lines = [ln for ln in resp.text.strip().split("\n") if ln.startswith("data: ")]
         last_event = json.loads(lines[-1].removeprefix("data: "))
-        assert last_event == {"type": "done"}
+        assert last_event == {"type": "done", "sources": []}
 
     async def test_sse_tool_status_events(self, pool_in_tx, seed_contact, seed_e2e_user):
         """Tool execution emits status events in the SSE stream."""

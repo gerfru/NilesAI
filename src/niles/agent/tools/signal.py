@@ -23,7 +23,7 @@ async def handle_send_signal(args: dict, chat_id: str, ctx: ToolContext) -> dict
     resolved_number = f"+{phone}"
 
     # 2. Policy (self-check + feature gate) lives in MessageDispatch
-    is_self, allowed = await ctx.dispatch.policy("signal", resolved_number, chat_id)
+    _, allowed = await ctx.dispatch.policy("signal", resolved_number, chat_id)
     if not allowed:
         logger.info("send_signal to others disabled via feature flag")
         return {"error": SEND_OTHERS_DISABLED}
@@ -31,23 +31,19 @@ async def handle_send_signal(args: dict, chat_id: str, ctx: ToolContext) -> dict
     if not ctx.signal:
         return {"error": "Signal ist nicht konfiguriert"}
 
-    # 3. Self-messages send immediately; others need confirmation
-    if is_self:
-        result = await ctx.dispatch.send_signal(to=resolved_number, text=text, chat_id=chat_id)
-        return {"status": "sent", "to": resolved_number} if "error" not in result else result
-
-    # Store pending confirmation and ask user
+    # Store pending confirmation and ask user.
     display_to = to if to != resolved_number else resolved_number
     ctx.pending_confirmations[chat_id] = {
         "action": "send_signal",
+        "owner_id": ctx.user_id,
+        "sender": ctx.config.signal_phone_number,
         "params": {"to": resolved_number, "text": text},
         "display": f"Signal an {display_to}: {text[:100]}",
         "expires_at": time.monotonic() + 300,
     }
-    preview = text[:200] + ("..." if len(text) > 200 else "")
     return {
         "confirm": (
-            f"Soll ich diese Signal-Nachricht senden?\nAn: {display_to}\nText: {preview}\n\nAntworte mit ja oder nein."
+            f"Soll ich diese Signal-Nachricht senden?\nAn: {display_to}\nText: {text}\n\nAntworte mit ja oder nein."
         )
     }
 

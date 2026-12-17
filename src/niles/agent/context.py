@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from ..actions.contacts import ContactsAction
     from ..actions.signal import SignalAction
     from ..actions.whatsapp import WhatsAppAction
+    from ..chat_store import ChatStore
     from ..mcp.client import MCPManager
     from ..signal_store import SignalMessageStore
     from ..sync.manager import CalendarSourceManager
@@ -112,6 +113,7 @@ class ContextBuilder:
         signal_store: "SignalMessageStore | None" = None,
         user_store: "UserStore | None" = None,
         http_client: "httpx.AsyncClient | None" = None,
+        chat_store: "ChatStore | None" = None,
     ):
         self.config = config
         self.contacts = contacts
@@ -128,6 +130,7 @@ class ContextBuilder:
         self.signal_store = signal_store
         self.user_store = user_store
         self._http_client = http_client
+        self.chat_store = chat_store
         self.notion_retriever: object | None = None
 
         # Cached calendar source names per user (refreshed every 5 minutes)
@@ -166,6 +169,8 @@ class ContextBuilder:
                 return int(chat_id.split("-", 2)[2])
             except ValueError, IndexError:
                 return None
+        if chat_id.startswith("web-chat-") and self.chat_store:
+            return await self.chat_store.active_owner(chat_id)
         if chat_id.startswith("wa-self-") and self.wa_store:
             phone = chat_id.split("-", 2)[2]
             session = await self.wa_store.get_by_phone(phone)
@@ -256,7 +261,7 @@ class ContextBuilder:
         return self._source_names_cache.get(user_id, [])
 
     async def handle_phone_choice(self, chat_id: str, content: str) -> str | None:
-        """If user is responding to a phone choice prompt, send directly.
+        """If user is responding to a phone choice prompt, request confirmation.
 
         Returns the reply text if handled, or None if not a pending choice.
         """
@@ -284,17 +289,34 @@ class ContextBuilder:
             return f"Ungültige Auswahl. Bitte wähle 1 bis {count}."
 
         self._pending_phone_choices.pop(chat_id)  # valid choice — remove state
+        if not await self._pending_owner_valid(chat_id, pending):
+            return "Aktion abgebrochen: Benutzerzuordnung hat sich geändert."
         phone = pending["phones"][choice_idx]["number"]
         instance = await self.resolve_wa_instance(chat_id)
+        _, allowed = await self.dispatch.policy("whatsapp", phone, chat_id)
+        if not allowed:
+            from ..actions.message_dispatch import SEND_OTHERS_DISABLED
 
-        result = await self.whatsapp.send_message(
-            to=phone,
-            text=pending["text"],
-            instance=instance,
+            return SEND_OTHERS_DISABLED
+        self._pending_confirmations[chat_id] = {
+            "action": "send_whatsapp",
+            "owner_id": pending.get("owner_id"),
+            "params": {"to": phone, "text": pending["text"], "instance": instance},
+            "expires_at": time.monotonic() + 300,
+        }
+        return (
+            f"Soll ich diese Nachricht senden?\nAn: {pending['contact_name']} (00{phone})\n"
+            f"Text: {pending['text']}\n\nAntworte mit ja oder nein."
         )
-        if "error" not in result:
-            return f"Nachricht an {pending['contact_name']} (00{phone}) gesendet."
-        return f"Fehler beim Senden: {result['error']}"
+
+    async def _pending_owner_valid(self, chat_id: str, pending: dict) -> bool:
+        if "owner_id" not in pending:
+            return True
+        owner_id = pending["owner_id"]
+        if owner_id is None and not chat_id.startswith(("web-", "signal-self-", "wa-self-")):
+            return True
+        current = await self.resolve_user_id(chat_id)
+        return current is not None and current == owner_id
 
     async def handle_confirmation(self, chat_id: str, content: str) -> str | None:
         """If user is responding to a confirmation prompt, execute or cancel.
@@ -311,6 +333,8 @@ class ContextBuilder:
         # Expire stale confirmations (5 min TTL)
         if time.monotonic() > pending.get("expires_at", float("inf")):
             del self._pending_confirmations[chat_id]
+            if content.strip().lower() in ("ja", "yes", "ok", "1", "j", "y"):
+                return "Bestätigung abgelaufen. Bitte fordere die Aktion erneut an."
             return None
 
         stripped = content.strip().lower()
@@ -318,6 +342,11 @@ class ContextBuilder:
         # Accept
         if stripped in ("ja", "yes", "ok", "1", "j", "y"):
             del self._pending_confirmations[chat_id]
+            if not await self._pending_owner_valid(chat_id, pending):
+                return "Aktion abgebrochen: Benutzerzuordnung hat sich geändert."
+            if self.user_store and pending.get("owner_id") is not None and not chat_id.startswith("web-chat-"):
+                if not await self.user_store.get_by_id(pending["owner_id"]):
+                    return "Aktion abgebrochen: Benutzer nicht mehr aktiv."
             return await self._execute_confirmed_action(pending, chat_id)
 
         # Reject
@@ -333,8 +362,23 @@ class ContextBuilder:
         """Execute a previously confirmed action."""
         action = pending["action"]
         params = pending["params"]
+        if action == "mcp_write":
+            if not self.mcp or pending.get("owner_id") is None:
+                return "MCP-Aktion nicht verfügbar."
+            try:
+                if await self.mcp.execute_confirmed_write(params):
+                    return f"MCP-Server meldet Erfolg: {params.name}."
+            except PermissionError:
+                return "MCP-Aktion abgebrochen: Freigabe oder Verbindung geändert."
+            except Exception:
+                logger.warning("MCP write failed")
+            return "Fehler: Erfolg der MCP-Aktion nicht bestätigt."
         try:
             if action == "send_whatsapp":
+                if pending.get("owner_id") is not None and params["instance"] != await self.resolve_wa_instance(
+                    chat_id
+                ):
+                    return "Senden abgebrochen: WhatsApp-Verbindung hat sich geändert."
                 # Re-applies the feature-flag/self gate at execution time.
                 result = await self.dispatch.send_whatsapp(**params, chat_id=chat_id)
                 if "error" not in result:
@@ -342,6 +386,8 @@ class ContextBuilder:
                 return f"Fehler beim Senden: {result['error']}"
 
             if action == "send_signal":
+                if "sender" in pending and pending["sender"] != self.config.signal_phone_number:
+                    return "Senden abgebrochen: Signal-Verbindung hat sich geändert."
                 result = await self.dispatch.send_signal(**params, chat_id=chat_id)
                 if "error" not in result:
                     return f"Signal-Nachricht an {params['to']} gesendet."
@@ -350,6 +396,11 @@ class ContextBuilder:
             if action == "create_event":
                 if self.calendar_manager is None:
                     return "Kalender ist nicht konfiguriert."
+                if pending.get("owner_id") is not None:
+                    source = await self.calendar_manager.get_writable_source(user_id=pending["owner_id"])
+                    if not source or source["id"] != params["source"]["id"]:
+                        return "Termin nicht erstellt: Kalenderzugriff hat sich geändert."
+                    params["source"] = source
                 result = await self.calendar_manager.create_event(**params)
                 if isinstance(result, dict) and "error" in result:
                     return f"Fehler: {result['error']}"
@@ -363,6 +414,26 @@ class ContextBuilder:
                 if result.get("completed"):
                     return f"Aufgabe '{result['title']}' erledigt ✓"
                 return f"Fehler: {result.get('error', 'Unbekannter Fehler')}"
+
+            if action == "create_task":
+                tasks_action = await self.resolve_vikunja_tasks(chat_id)
+                if not tasks_action:
+                    return "Aufgaben nicht konfiguriert."
+                result = await tasks_action.create_task(**params)
+                if result.get("created"):
+                    return f"Aufgabe '{result['title']}' erstellt."
+                return f"Fehler: {result.get('error', 'Unbekannter Fehler')}"
+
+            if action == "remember":
+                user_id = await self.resolve_user_id(chat_id)
+                if user_id is None or user_id != params["user_id"]:
+                    return "Speichern nicht möglich: Benutzerzuordnung hat sich geändert."
+                saved = await self.memory.set_if_unchanged(
+                    user_id, params["key"], params["value"], params["present"], params["previous"]
+                )
+                if not saved:
+                    return "Speichern abgebrochen: Der gespeicherte Wert hat sich geändert."
+                return f"'{params['key']}' gespeichert."
 
             logger.warning("Unknown confirmed action: %s", action)
             return "Unbekannte Aktion."

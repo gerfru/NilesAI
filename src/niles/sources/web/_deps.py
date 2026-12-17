@@ -21,6 +21,7 @@ from ...actions.notion_jobs import NotionSetupAction
 from ...actions.settings import SettingsAction
 from ...actions.signal import SignalAction
 from ...actions.signal_setup import SignalSetupAction
+from ...actions.today import TodayOverview
 from ...actions.vikunja_setup import VikunjaSetupAction
 from ...actions.weather import WeatherAction
 from ...actions.whatsapp import WhatsAppAction
@@ -66,6 +67,10 @@ async def get_admin(request: Request) -> AdminAction:
 
 async def get_google_client(request: Request) -> httpx.AsyncClient:
     return _ctx(request).http_clients.google_oauth
+
+
+async def get_general_client(request: Request) -> httpx.AsyncClient:
+    return _ctx(request).http_clients.general
 
 
 async def get_provisioner(request: Request) -> VikunjaProvisioner | None:
@@ -120,6 +125,7 @@ ActiveSettings = Annotated[Settings, Depends(get_settings)]
 Users = Annotated[UserStore, Depends(get_users)]
 Admin = Annotated[AdminAction, Depends(get_admin)]
 GoogleClient = Annotated[httpx.AsyncClient, Depends(get_google_client)]
+GeneralClient = Annotated[httpx.AsyncClient, Depends(get_general_client)]
 Provisioner = Annotated[VikunjaProvisioner | None, Depends(get_provisioner)]
 SettingsService = Annotated[SettingsAction, Depends(get_settings_action)]
 Agent = Annotated[NilesAgent, Depends(get_agent)]
@@ -203,3 +209,11 @@ Contacts = Annotated[ContactsAction, Depends(get_contacts)]
 CardDAV = Annotated[CardDAVSourceManager, Depends(get_carddav)]
 CalDAV = Annotated[CalDAVSync | None, Depends(get_caldav)]
 Calendar = Annotated[CalendarSourceManager | None, Depends(get_calendar)]
+
+
+async def get_today(briefing: Briefing, client: GeneralClient, settings: ActiveSettings) -> TodayOverview:
+    generator = briefing.briefing_generator
+    return TodayOverview(generator.store, generator.vikunja_store, client, settings.timezone, settings.vikunja_api_url)
+
+
+Today = Annotated[TodayOverview, Depends(get_today)]

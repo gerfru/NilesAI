@@ -29,6 +29,7 @@ async def handle_send_whatsapp(args: dict, chat_id: str, ctx: ToolContext) -> di
                 "phones": phones,
                 "text": text,
                 "contact_name": contact["full_name"],
+                "owner_id": ctx.user_id,
                 "expires_at": time.monotonic() + 300,
             }
             lines = [f"Es gibt mehrere Nummern für {contact['full_name']}:"]
@@ -43,36 +44,25 @@ async def handle_send_whatsapp(args: dict, chat_id: str, ctx: ToolContext) -> di
         resolved_number = to
 
     # 2. Policy (self-check + feature gate) lives in MessageDispatch
-    is_self, allowed = await ctx.dispatch.policy("whatsapp", resolved_number, chat_id)
+    _, allowed = await ctx.dispatch.policy("whatsapp", resolved_number, chat_id)
     if not allowed:
         logger.info("send_whatsapp to others disabled via feature flag")
         return {"error": SEND_OTHERS_DISABLED}
 
-    # 3. Self-messages send immediately; others need confirmation
+    # 3. All outbound messages require confirmation.
     instance = await ctx.resolve_wa_instance(chat_id)
-
-    if is_self:
-        result = await ctx.dispatch.send_whatsapp(
-            to=resolved_number,
-            text=text,
-            instance=instance,
-            chat_id=chat_id,
-        )
-        return {"status": "sent", "to": resolved_number} if "error" not in result else result
 
     # Store pending confirmation and ask user
     display_to = to if to != resolved_number else resolved_number
     ctx.pending_confirmations[chat_id] = {
         "action": "send_whatsapp",
+        "owner_id": ctx.user_id,
         "params": {"to": resolved_number, "text": text, "instance": instance},
         "display": f"WhatsApp an {display_to}: {text[:100]}",
         "expires_at": time.monotonic() + 300,
     }
-    preview = text if "\nQuelle [" in text or len(text) <= 200 else text[:200] + "..."
     return {
-        "confirm": (
-            f"Soll ich diese Nachricht senden?\nAn: {display_to}\nText: {preview}\n\nAntworte mit ja oder nein."
-        )
+        "confirm": (f"Soll ich diese Nachricht senden?\nAn: {display_to}\nText: {text}\n\nAntworte mit ja oder nein.")
     }
 
 

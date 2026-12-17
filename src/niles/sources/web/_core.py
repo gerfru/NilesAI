@@ -39,7 +39,7 @@ def _asset_hash() -> str:
 
     h = hashlib.sha256()
     found = False
-    for rel in ("css/style.css", "js/app.js", "js/workspace.js"):
+    for rel in ("css/style.css", "js/app.js", "js/workspace.js", "js/today.js"):
         path = _STATIC_DIR / rel
         if path.exists():
             h.update(path.read_bytes())

@@ -141,7 +141,7 @@ async def login_submit(
 
     await _maybe_provision_vikunja(provisioner, user["id"], user["email"], password=password)
 
-    response = RedirectResponse(url="/ui/chat", status_code=303)
+    response = RedirectResponse(url="/ui/today", status_code=303)
     _create_session_cookie(request, auth, response, user)
     _set_csrf_cookie(request, response)
     return response
@@ -358,7 +358,7 @@ async def callback_google(
 
     await _maybe_provision_vikunja(provisioner, user["id"], email)
 
-    response = RedirectResponse(url="/ui/chat", status_code=303)
+    response = RedirectResponse(url="/ui/today", status_code=303)
     _create_session_cookie(request, auth, response, user)
     _set_csrf_cookie(request, response)
     response.delete_cookie("oauth_state")

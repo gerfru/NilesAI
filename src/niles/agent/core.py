@@ -17,6 +17,7 @@ from ..actions.contacts import ContactsAction
 from ..actions.notion import NotionRetriever
 from ..actions.signal import SignalAction
 from ..actions.whatsapp import WhatsAppAction
+from ..chat_store import ChatStore
 from ..config import Settings
 from ..mcp.client import MCPManager
 from ..memory.history import ConversationHistory
@@ -28,7 +29,7 @@ from ..sync.manager import CalendarSourceManager
 from ..user_store import UserStore
 from ..vikunja_store import VikunjaCredentialStore
 from ..whatsapp_store import WhatsAppSessionStore
-from .citations import citation_suffix, whatsapp_citations
+from .citations import answer_sources, citation_suffix, whatsapp_citations
 from .context import WEB_SEARCH, WEB_TOOL_PREFIXES, ContextBuilder, WebContextFull
 from .prompts import load_system_prompt
 from .text_tool_parser import (
@@ -84,6 +85,7 @@ class NilesAgent:
         signal_store: SignalMessageStore | None = None,
         user_store: UserStore | None = None,
         http_client: httpx.AsyncClient | None = None,
+        chat_store: ChatStore | None = None,
     ):
         self.notion_retriever: NotionRetriever | None = None
         self._llm_lock = asyncio.Lock()
@@ -125,6 +127,7 @@ class NilesAgent:
             signal_store=signal_store,
             user_store=user_store,
             http_client=http_client,
+            chat_store=chat_store,
         )
 
     def set_notion_retriever(self, retriever: NotionRetriever | None) -> None:
@@ -199,7 +202,6 @@ class NilesAgent:
     async def _handle_interception(
         self,
         chat_id: str,
-        content: str,
         history_content: str,
     ) -> str | None:
         """Check for pending phone choice or confirmation and save to history.
@@ -210,7 +212,7 @@ class NilesAgent:
             self._handle_phone_choice,
             self._ctx.handle_confirmation,
         ):
-            reply = await handler(chat_id, content)
+            reply = await handler(chat_id, history_content)
             if reply is not None:
                 await self.history.add_message(chat_id, "user", history_content)
                 await self.history.add_message(chat_id, "assistant", reply)
@@ -235,6 +237,8 @@ class NilesAgent:
         if name.startswith(WEB_TOOL_PREFIXES) and not any(t["function"]["name"] == name for t in all_tools):
             logger.info("Blocked unavailable web tool: %s", name)
             result = {"error": "Websuche oder Seitenabruf nicht verfügbar."}
+        elif name.startswith("mcp__") and not any(t["function"]["name"] == name for t in all_tools):
+            result = {"error": "MCP-Tool nicht verfügbar oder nicht freigegeben."}
         elif name == "send_whatsapp":
             result = await self._execute_tool_call(tool_call, chat_id, messages=messages)
         else:
@@ -245,7 +249,8 @@ class NilesAgent:
         # Redact: tool results may contain PII (message text, phone numbers, names).
         if isinstance(result, dict):
             logger.info("Tool result [%s]: keys=%s", tool_call.id, sorted(result))
-            logger.debug("Tool result [%s]: %s", tool_call.id, redact_tool_args(result))
+            if not name.startswith("mcp__"):
+                logger.debug("Tool result [%s]: %s", tool_call.id, redact_tool_args(result))
         else:
             logger.info("Tool result [%s]: %d chars", tool_call.id, len(str(result)))
 
@@ -283,7 +288,7 @@ class NilesAgent:
         _history_content = event.get("metadata", {}).get("original_message") or event["content"]
 
         # Intercept pending phone choice / confirmation (bypass LLM entirely)
-        reply = await self._handle_interception(chat_id, event["content"], _history_content)
+        reply = await self._handle_interception(chat_id, _history_content)
         if reply is not None:
             yield {"type": "chunk", "text": reply}
             yield {"type": "done"}
@@ -362,6 +367,7 @@ class NilesAgent:
                         _buffering,
                         _history_content,
                         event,
+                        messages,
                     ):
                         yield item
                     return
@@ -467,6 +473,16 @@ class NilesAgent:
             ],
         }
 
+    async def _save_response(self, chat_id: str, question: str, answer: str, event: dict, messages: list[dict]) -> None:
+        if event.get("type") == "web":
+            sources = answer_sources(messages, event.get("notion_sources", []))
+            await self.history.add_web_turn(chat_id, question, answer, sources)
+            # Request-local output for both web transports, only after commit.
+            event["response_sources"] = sources
+        else:
+            await self.history.add_message(chat_id, "user", question)
+            await self.history.add_message(chat_id, "assistant", answer)
+
     async def _finalize_text_response(
         self,
         chat_id: str,
@@ -474,6 +490,7 @@ class NilesAgent:
         buffering: bool,
         history_content: str,
         event: dict,
+        messages: list[dict],
     ) -> AsyncIterator[dict]:
         """Emit the final text answer (flushing buffered content), persist the
         user+assistant turn, and yield the terminating done event."""
@@ -488,8 +505,7 @@ class NilesAgent:
                 )
             yield {"type": "chunk", "text": full_content}
         if full_content:
-            await self.history.add_message(chat_id, "user", history_content)
-            await self.history.add_message(chat_id, "assistant", full_content)
+            await self._save_response(chat_id, history_content, full_content, event, messages)
         else:
             logger.warning(
                 "LLM returned empty streaming response for event: %s",
@@ -513,7 +529,7 @@ class NilesAgent:
         _history_content = event.get("metadata", {}).get("original_message") or event["content"]
 
         # Intercept pending phone choice / confirmation (bypass LLM entirely)
-        reply = await self._handle_interception(chat_id, event["content"], _history_content)
+        reply = await self._handle_interception(chat_id, _history_content)
         if reply is not None:
             return reply
 
@@ -568,7 +584,7 @@ class NilesAgent:
                     continue  # text tool call executed → next round for the answer
                 if event.get("type") == "web" and not is_rejected_tool_call(content):
                     content += citation_suffix(content, messages)
-                return await self._finalize_event_text(chat_id, content, _history_content, event)
+                return await self._finalize_event_text(chat_id, content, _history_content, event, messages)
 
             # Append assistant message with tool calls (serialize to dict)
             messages.append(choice.message.model_dump(exclude_unset=True))
@@ -625,6 +641,7 @@ class NilesAgent:
         content: str,
         history_content: str,
         event: dict,
+        messages: list[dict],
     ) -> str:
         """Suppress rejected raw-JSON tool calls, persist the turn, return the text."""
         if content:
@@ -640,8 +657,7 @@ class NilesAgent:
             logger.warning("LLM returned empty response for event: %s", event.get("content", "")[:100])
         # Save both messages together to avoid orphaned records
         if content:
-            await self.history.add_message(chat_id, "user", history_content)
-            await self.history.add_message(chat_id, "assistant", content)
+            await self._save_response(chat_id, history_content, content, event, messages)
         return content
 
     def _tool_context(self, user_id: int | None = None) -> ToolContext:
@@ -689,13 +705,16 @@ class NilesAgent:
             args["text"] = whatsapp_citations(args["text"], messages)
 
         # Redact: argument values may contain PII (recipients, message text, names).
-        logger.info(
-            "Tool call [%s]: %s(keys=%s)",
-            tool_call.id,
-            name,
-            sorted(args) if isinstance(args, dict) else "<non-dict>",
-        )
-        logger.debug("Tool call args [%s]: %s", tool_call.id, redact_tool_args(args))
+        if name.startswith("mcp__"):
+            logger.info("Tool call [%s]: %s", tool_call.id, name)
+        else:
+            logger.info(
+                "Tool call [%s]: %s(keys=%s)",
+                tool_call.id,
+                name,
+                sorted(args) if isinstance(args, dict) else "<non-dict>",
+            )
+            logger.debug("Tool call args [%s]: %s", tool_call.id, redact_tool_args(args))
 
         # Resolve user_id for per-user MCP tool routing
         user_id = await self._ctx.resolve_user_id(chat_id) if chat_id else None
@@ -711,4 +730,4 @@ class NilesAgent:
                 return {"error": f"Missing required argument: {exc}"}
 
         # MCP fallback for tools not in the registry
-        return await handle_mcp_tool(name, args, ctx)
+        return await handle_mcp_tool(name, args, ctx, chat_id)

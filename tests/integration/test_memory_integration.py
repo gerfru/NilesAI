@@ -8,6 +8,15 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 
 
 class TestMemorySet:
+    async def test_confirmed_save_preserves_concurrent_changes(self, pool_in_tx, seed_user):
+        store = MemoryStore(pool_in_tx)
+        assert await store.set_if_unchanged(seed_user, "city", None, False, None)
+        assert await store.get_with_presence(seed_user, "city") == (True, None)
+        assert not await store.set_if_unchanged(seed_user, "city", "London", False, None)
+        assert await store.set_if_unchanged(seed_user, "city", "Graz", True, None)
+        assert not await store.set_if_unchanged(seed_user, "city", "London", True, None)
+        assert await store.get(seed_user, "city") == "Graz"
+
     async def test_set_and_get_string(self, pool_in_tx, seed_user):
         store = MemoryStore(pool_in_tx)
         await store.set(seed_user, "test_key", "test_value")

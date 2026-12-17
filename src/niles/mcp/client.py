@@ -7,6 +7,7 @@ import logging
 import os
 import re
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -23,10 +24,7 @@ _VALID_TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]+$")
 # Block destructive MCP tools from being exposed to the LLM.
 # A tool whose name starts with any of these prefixes (case-insensitive)
 # is filtered out during discovery with a warning log.
-# NOTE: This is a heuristic safety net, not strict enforcement.
-# Tools with destructive verbs in non-prefix position (e.g. "bulk_remove",
-# "data_wipe_all") will pass through.  For stricter control, use a
-# per-server allowlist in mcp_servers.yaml.
+# This heuristic remains a veto even for explicitly approved tools.
 _DESTRUCTIVE_PREFIXES = (
     "delete",
     "remove",
@@ -37,6 +35,20 @@ _DESTRUCTIVE_PREFIXES = (
     "wipe",
     "truncate",
 )
+
+
+@dataclass(frozen=True)
+class _Registration:
+    session: ClientSession
+    tool_name: str
+    effect: str
+
+
+@dataclass(frozen=True)
+class PendingWrite:
+    name: str
+    registration: _Registration
+    arguments_json: str
 
 
 def _expand_env(value: str) -> str:
@@ -59,8 +71,7 @@ class MCPManager:
         self._exit_stack = AsyncExitStack()
         # server_name -> ClientSession
         self._sessions: dict[str, ClientSession] = {}
-        # prefixed_tool_name -> (server_name, original_tool_name)
-        self._tool_map: dict[str, tuple[str, str]] = {}
+        self._tool_map: dict[str, _Registration] = {}
         # cached OpenAI-format tool definitions
         self._openai_tools: list[dict] = []
 
@@ -112,6 +123,12 @@ class MCPManager:
 
     async def _start_server(self, name: str, config: dict) -> None:
         """Start a single MCP server and register its tools."""
+        policy = config.get("tools")
+        if not isinstance(policy, dict) or not policy:
+            logger.warning("MCP server '%s' disabled: missing or invalid tools allowlist", name)
+            return
+        if not _VALID_TOOL_NAME.fullmatch(name) or _SEP in name or name.endswith("_") or name in self._sessions:
+            raise ValueError("Invalid or duplicate MCP server name")
         command = config.get("command", "")
         args = config.get("args", [])
         env_config = config.get("env", {})
@@ -142,7 +159,7 @@ class MCPManager:
 
         registered = 0
         for tool in result.tools:
-            if not _VALID_TOOL_NAME.match(tool.name):
+            if not _VALID_TOOL_NAME.fullmatch(tool.name):
                 logger.warning("Skipping tool with invalid name: %s", tool.name)
                 continue
             if tool.name.lower().startswith(_DESTRUCTIVE_PREFIXES):
@@ -152,8 +169,12 @@ class MCPManager:
                     tool.name,
                 )
                 continue
+            effect = policy.get(tool.name)
+            if effect not in ("read", "write") or (name in ("search", "fetch") and effect != "read"):
+                logger.warning("Blocking unapproved MCP tool: %s/%s", name, tool.name)
+                continue
             prefixed = f"mcp{_SEP}{name}{_SEP}{tool.name}"
-            self._tool_map[prefixed] = (name, tool.name)
+            self._tool_map[prefixed] = _Registration(session, tool.name, effect)
             self._openai_tools.append(_mcp_tool_to_openai(prefixed, tool))
             registered += 1
 
@@ -172,13 +193,34 @@ class MCPManager:
         """Check if a tool name is an MCP tool."""
         return name in self._tool_map
 
-    async def call_tool(self, prefixed_name: str, arguments: dict) -> str:
-        """Call an MCP tool by its prefixed name and return the result as text."""
-        server_name, tool_name = self._tool_map[prefixed_name]
-        session = self._sessions[server_name]
+    def tool_effect(self, name: str) -> str | None:
+        registration = self._tool_map.get(name)
+        return registration.effect if registration else None
 
-        arguments = _coerce_arguments(arguments)
-        result = await session.call_tool(name=tool_name, arguments=arguments)
+    def prepare_write(self, name: str, arguments: dict) -> PendingWrite:
+        if self.tool_effect(name) != "write":
+            raise PermissionError("MCP write not approved")
+        preview = json.dumps(_coerce_arguments(arguments), ensure_ascii=False, allow_nan=False)
+        return PendingWrite(name, self._tool_map[name], preview)
+
+    async def execute_confirmed_write(self, pending: PendingWrite) -> bool:
+        """Replay exactly the previewed arguments against the same approved session."""
+        registration = self._tool_map.get(pending.name)
+        if registration is not pending.registration or registration.effect != "write":
+            raise PermissionError("MCP registration changed")
+        result = await registration.session.call_tool(
+            name=registration.tool_name, arguments=json.loads(pending.arguments_json)
+        )
+        return result.is_error is False
+
+    async def call_tool(self, prefixed_name: str, arguments: dict) -> str:
+        """Direct calls are strictly read-only, including text-based agent calls."""
+        registration = self._tool_map.get(prefixed_name)
+        if not registration or registration.effect != "read":
+            raise PermissionError("MCP read not approved")
+        result = await registration.session.call_tool(
+            name=registration.tool_name, arguments=_coerce_arguments(arguments)
+        )
 
         texts = []
         for c in result.content:

@@ -40,13 +40,36 @@ function renderMarkdown(el) {
     if (!el || el.dataset.rendered) return;
     const raw = el.textContent;
     if (typeof marked !== "undefined" && typeof DOMPurify !== "undefined") {
-        el.innerHTML = DOMPurify.sanitize(marked.parse(raw));
+        el.innerHTML = DOMPurify.sanitize(marked.parse(raw, { breaks: true }));
+        el.dataset.rendered = "1";
     }
-    el.dataset.rendered = "1";
 }
 
 function renderAllMarkdown() {
     document.querySelectorAll(".markdown:not([data-rendered])").forEach(renderMarkdown);
+}
+
+function renderSources(content, sources) {
+    const block = document.createElement("div");
+    block.className = "chat-sources";
+    const list = document.createElement("ul");
+    for (const source of sources) {
+        if (!URL.canParse(source.url)) continue;
+        const url = new URL(source.url);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = source.title;
+        const row = document.createElement("li");
+        row.append(source.kind === "notion" ? "Notion · " : "Web · ", link);
+        list.append(row);
+    }
+    block.textContent = list.childElementCount ? "Herangezogene Quellen" : "Keine Quellenangaben verfügbar";
+    if (list.childElementCount) block.append(list);
+    content.after(block);
+    scrollChat();
 }
 
 /* --- Timestamp helpers --- */
@@ -78,31 +101,16 @@ function convertTimestamps() {
 
 /* --- Chat message helpers (bubble layout with avatars) --- */
 
-function getUserAvatarHTML() {
-    const messagesEl = document.getElementById("chat-messages");
-    const url = messagesEl ? messagesEl.dataset.userAvatar : "";
-    if (url) {
-        const img = document.createElement("img");
-        img.src = url;
-        img.alt = "";
-        img.className = "w-9 h-9 rounded-full shrink-0 mt-0.5";
-        img.referrerPolicy = "no-referrer";
-        return img.outerHTML;
-    }
-    return '<div class="w-9 h-9 rounded-full shrink-0 mt-0.5 bg-blue-500 flex items-center justify-center text-white text-xs font-bold">Du</div>';
-}
-
 function createUserBubble(text) {
     const div = document.createElement("div");
-    div.className = "flex items-start gap-3 mb-4 flex-row-reverse";
+    div.className = "flex justify-end mb-6";
     div.innerHTML =
-        getUserAvatarHTML() +
-        '<div class="max-w-[75%]">' +
+        '<div class="chat-message-width">' +
         '<div class="flex items-baseline gap-2 mb-1 justify-end">' +
-        '<span class="text-[0.6rem] text-zinc-400 dark:text-zinc-500">' + formatTimestamp() + '</span>' +
+        '<span class="chat-timestamp">' + formatTimestamp() + '</span>' +
         '<span class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Du</span>' +
         '</div>' +
-        '<div class="whitespace-pre-wrap break-words px-4 py-2.5 rounded-2xl rounded-tr-md bg-blue-500 text-white" data-user-content></div>' +
+        '<div class="chat-user-content whitespace-pre-wrap break-words px-4 py-2.5 rounded-2xl rounded-tr-md" data-user-content></div>' +
         '</div>';
     div.querySelector("[data-user-content]").textContent = text;
     return div;
@@ -110,15 +118,15 @@ function createUserBubble(text) {
 
 function createAssistantBubble() {
     const div = document.createElement("div");
-    div.className = "flex items-start gap-3 mb-4";
+    div.className = "mb-8";
     div.innerHTML =
-        '<img src="/static/img/niles-avatar.webp" alt="Niles" class="w-9 h-9 rounded-full shrink-0 mt-0.5">' +
-        '<div class="max-w-[75%]">' +
-        '<div class="flex items-baseline gap-2 mb-1">' +
-        '<span class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Niles</span>' +
-        '<span class="text-[0.6rem] text-zinc-400 dark:text-zinc-500">' + formatTimestamp() + '</span>' +
+        '<div class="min-w-0">' +
+        '<div class="flex items-center gap-2 mb-2">' +
+        '<img src="/static/img/niles-avatar.webp" alt="" class="w-6 h-6 rounded-full">' +
+        '<span class="text-sm font-semibold">Niles</span>' +
+        '<span class="chat-timestamp">' + formatTimestamp() + '</span>' +
         '</div>' +
-        '<div class="whitespace-pre-wrap break-words px-4 py-2.5 rounded-2xl rounded-tl-md bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 markdown"></div>' +
+        '<div class="chat-assistant-content whitespace-pre-wrap break-words markdown"></div>' +
         '</div>';
     return div;
 }
@@ -279,6 +287,7 @@ async function handleChatSubmit(form) {
                         completed = true;
                         if (indicator) indicator.classList.add("hidden");
                         if (content) renderMarkdown(content);
+                        if (content && Array.isArray(item.sources)) renderSources(content, item.sources);
                     }
                 } catch (e) {
                     if (!(e instanceof SyntaxError)) throw e;
@@ -332,16 +341,17 @@ document.addEventListener("DOMContentLoaded", function() {
 
 /* Toggle buttons: event-delegated (robust to DOM timing), CSS-driven active
    state (via aria-pressed), and sticky across reloads via localStorage. */
-var TOGGLE_ON_COLOR = { "notion_search": "#9333ea" };
 function _applyToggle(btn, hiddenName, on) {
     btn.setAttribute("aria-pressed", String(on));
-    /* Inline styles guarantee the active look wins over Tailwind utility
-       classes (which otherwise override a @layer components rule). */
-    btn.style.backgroundColor = on ? (TOGGLE_ON_COLOR[hiddenName] || "#2563eb") : "";
-    btn.style.color = on ? "#ffffff" : "";
     var form = btn.closest("form");
     var hidden = form && form.querySelector("[name='" + hiddenName + "']");
     if (hidden) hidden.value = on ? "true" : "false";
+    var status = form && form.querySelector("[data-toggle-status='" + hiddenName + "']");
+    if (status) {
+        status.textContent = hiddenName === "web_search"
+            ? (on ? "Websuche an – Suchbegriffe können an Brave gesendet werden." : "Websuche aus")
+            : (on ? "Notion-Suche an" : "Notion-Suche aus");
+    }
 }
 function initToggle(selector, hiddenName) {
     /* Restore sticky state on load. */

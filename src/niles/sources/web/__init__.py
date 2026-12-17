@@ -29,6 +29,7 @@ from . import (  # noqa: F401, E402
     _projects,
     _settings,
     _signal,
+    _today,
     _vikunja,
     _weather,
     _whatsapp,

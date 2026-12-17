@@ -3,6 +3,7 @@
 
 import logging
 import re
+import time
 from urllib.parse import urlparse
 
 from ...tokens import count_tokens, truncate_to_tokens
@@ -37,17 +38,38 @@ def _is_fetch_safe(url: str) -> bool:
         return False
 
 
-async def handle_mcp_tool(name: str, args: dict, ctx: ToolContext) -> dict:
+async def handle_mcp_tool(name: str, args: dict, ctx: ToolContext, chat_id: str = "") -> dict:
     """Execute an MCP tool call. Called as fallback when name is not in TOOL_REGISTRY."""
+    if not isinstance(args, dict):
+        return {"error": "Ungültige MCP-Argumente."}
     if name.startswith("mcp__fetch__"):
         url = args.get("url", "")
         if not _is_fetch_safe(url):
-            logger.warning("SSRF blocked: fetch tool called with internal URL %r", url)
+            logger.warning("SSRF blocked: fetch tool called with internal URL")
             return {"error": "URL nicht erreichbar: interne Netzwerkadressen sind nicht erlaubt."}
 
     # Global MCP tools (weather, search, fetch, etc.)
     if ctx.mcp and ctx.mcp.is_mcp_tool(name):
         try:
+            if ctx.mcp.tool_effect(name) == "write":
+                if not chat_id or ctx.user_id is None:
+                    return {"error": "MCP-Aktion benötigt eine eindeutige Benutzerzuordnung."}
+                pending = ctx.mcp.prepare_write(name, args)
+                preview = pending.arguments_json.replace("`", "\\u0060")
+                if len(preview) > 1500:
+                    return {"error": "MCP-Aktion zu umfangreich für eine vollständige Vorschau."}
+                ctx.pending_confirmations[chat_id] = {
+                    "action": "mcp_write",
+                    "owner_id": ctx.user_id,
+                    "params": pending,
+                    "expires_at": time.monotonic() + 300,
+                }
+                return {
+                    "confirm": (
+                        f"Schreibende MCP-Aktion ausführen? `{name}`\n```json\n{preview}\n```\n"
+                        "Antworte mit ja oder nein."
+                    )
+                }
             result_text = await ctx.mcp.call_tool(name, args)
             # Defensive byte cap, then the real token cap so one big result
             # cannot blow the model's context window.
@@ -61,10 +83,10 @@ async def handle_mcp_tool(name: str, args: dict, ctx: ToolContext) -> dict:
             if "fetch" in name or "search" in name:
                 return {"result": wrap_untrusted("web", result_text)}
             return {"result": result_text}
-        except Exception as e:
-            logger.error("MCP tool call failed [%s]: %s", name, e)
-            from niles.errors import sanitize_error
+        except Exception:
+            logger.error("MCP tool call failed [%s]", name)
+            return {"error": "MCP-Aufruf fehlgeschlagen."}
 
-            return {"error": f"MCP tool error: {sanitize_error(e)}"}
-
+    if name.startswith("mcp__"):
+        return {"error": "MCP-Tool nicht verfügbar oder nicht freigegeben."}
     return {"error": f"Unknown tool: {name}"}

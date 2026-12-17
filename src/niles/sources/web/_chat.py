@@ -11,9 +11,10 @@ import structlog
 from fastapi import Form, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 
+from ...answer_sources import safe_sources
 from ...chat_store import ProjectUnavailable
 from ...metrics import ACTIVE_SSE
-from ...types import ConversationMessage
+from ...types import AnswerSource, ConversationMessage
 from ..triggers import is_niles_trigger, strip_trigger
 from ._core import (
     _CHAT_PAGE_SIZE,
@@ -147,7 +148,7 @@ async def chat_page(
             limit=_CHAT_PAGE_SIZE,
         )
     else:
-        messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE)
+        messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE, user_id=None if readonly else user["uid"])
         has_more = len(messages) == _CHAT_PAGE_SIZE
 
     response = templates.TemplateResponse(
@@ -203,7 +204,9 @@ async def chat_history(
         )
         if not chat_id:
             return PlainTextResponse("Chat nicht gefunden.", 404)
-        messages = await history.get_recent(chat_id, limit=_CHAT_PAGE_SIZE, offset=offset)
+        messages = await history.get_recent(
+            chat_id, limit=_CHAT_PAGE_SIZE, offset=offset, user_id=None if _readonly else user["uid"]
+        )
         has_more = len(messages) == _CHAT_PAGE_SIZE
     return templates.TemplateResponse(
         request,
@@ -306,6 +309,7 @@ async def chat_send(
         {
             "user_message": message,
             "assistant_message": response_text,
+            "sources": event.get("response_sources"),
             "user_timestamp": now,
             "assistant_timestamp": datetime.now(timezone.utc).isoformat(),
             "user": user,
@@ -313,7 +317,7 @@ async def chat_send(
     )
 
 
-async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) -> str:
+async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) -> tuple[str, list[AnswerSource]]:
     """Prepend Notion RAG context to the user message (or a no-results note)."""
     results = await retriever.search(message, max_results=5)
     if not results:
@@ -322,7 +326,8 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
             "Keine relevanten Inhalte im Notion-Wissensspeicher "
             "gefunden. Teile dem Benutzer mit, dass zu seiner Frage "
             "keine passenden Notion-Seiten vorhanden sind.\n\n"
-            f"[Frage]\n{message}"
+            f"[Frage]\n{message}",
+            [],
         )
 
     context_parts = [
@@ -331,7 +336,7 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
         "Notion-Wissensspeicher (sortiert nach Relevanz). "
         "Nutze sie, um die Frage zu beantworten."
     ]
-    for i, r in enumerate(results):
+    for r in results:
         score = r.get("similarity", 0)
         title = r["page_title"]
         url = r["page_url"]
@@ -347,15 +352,9 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
         if heading and heading != title:
             source_line += f"\nAbschnitt: {heading}"
         context_parts.append(f"{source_line}\nRelevanz: {score:.0%}\n{chunk}")
-        logger.info(
-            "Notion RAG result #%d: %s (%.0f%%) — %.80s",
-            i + 1,
-            title,
-            score * 100,
-            chunk[:80],
-        )
     context_parts.append(f"[Frage]\n{message}")
-    return "\n\n".join(context_parts)
+    sources = safe_sources([{"kind": "notion", "title": r["page_title"], "url": r["page_url"]} for r in results])
+    return "\n\n".join(context_parts), sources
 
 
 @router.post("/api/chat/stream")
@@ -395,7 +394,7 @@ async def chat_stream(
         notion_search = False
 
     structlog.contextvars.bind_contextvars(chat_id=chat_id, source="web")
-    event = {
+    event: dict = {
         "type": "web",
         "from": chat_id,
         "content": message,
@@ -413,7 +412,7 @@ async def chat_stream(
         try:
             retriever = agent.notion_retriever
             if notion_search and retriever:
-                event["content"] = await _enrich_with_notion_context(message, retriever)
+                event["content"], event["notion_sources"] = await _enrich_with_notion_context(message, retriever)
             async for item in agent.process_event_stream(event):
                 # Best-effort drain: checked between LLM responses.
                 # During active inference (10-30s with local models) the
@@ -421,9 +420,11 @@ async def chat_stream(
                 if shutdown_event.is_set():
                     yield interrupted
                     return
-                if project and item["type"] == "done":
+                if item["type"] == "done" and "response_sources" in event:
+                    item = {**item, "sources": event["response_sources"]}
+                elif project and item["type"] == "done":
                     # The agent also emits done on model failures without persisting a turn.
-                    recent = await history.get_recent(chat_id, limit=2)
+                    recent = await history.get_recent(chat_id, limit=2, user_id=user["uid"])
                     if (
                         len(recent) != 2
                         or recent[0]["role"] != "user"

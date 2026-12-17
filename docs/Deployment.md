@@ -559,6 +559,25 @@ Set `FEATURE_BRIEFING_DAILY=false` and `FEATURE_BRIEFING_WEEKLY=false` in `.env`
 
 Niles can search the web and read web pages via two MCP tools.
 
+### MCP permissions and upgrades
+
+**Before upgrading**, merge the `tools` maps from the shipped `config/mcp_servers.yaml` into any local copy. Servers without a nonempty map no longer start. Keep `weather` (`get_current_weather`, `get_forecast`), `search` (`web_search`) and `fetch` (`fetch_url`) classified as `read`. The existing search feature flag and chat toggle still apply. `search` and `fetch` cannot register writes.
+
+Only deployment administrators should be able to edit this file or the configured executables. For each additional server, review its implementation, credentials and data access before adding exact, case-sensitive tool names under that server, for example:
+
+```yaml
+servers:
+  inventory:
+    command: /opt/inventory/bin/mcp
+    tools:
+      list_items: read
+      create_item: write
+```
+
+`read` permits immediate execution; `write` requires a confirmation in the same chat by the same mapped user within five minutes. Reply `ja` to execute once or `nein` to cancel. Arguments appear in the chat preview and history; never pass credentials through chat. The server receives arguments on execution. Approvals are deployment-wide, not per-user credentials. Only expose tools safe for all users. Names and server annotations do not establish safety; unlisted or invalid classifications and destructive name prefixes remain blocked.
+
+Restart `niles_core` after edits (including revocations); policy is loaded at startup and pending confirmations are discarded on restart. Check startup logs for blocked tools and registration counts. Re-review approvals when changing any server version.
+
 ### Web Search (Brave LLM Context API)
 
 The model marks a standalone lookup with `follow_up: "none"`. Only a single such search switches to a short answer using the question, date and sources, without tools or private history. Missing or uncertain hints, additional actions and multiple calls keep the enabled tools available. The hint never executes an action and is not sent to Brave. Web passages are shortened as needed to reserve up to 512 response tokens and a 256-token safety margin.

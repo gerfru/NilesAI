@@ -7,12 +7,9 @@ and parses such text into proper tool-call dicts.
 """
 
 import json
-import logging
 import re
 
 from niles.metrics import LLM_TOOL_REPAIRS
-
-logger = logging.getLogger(__name__)
 
 
 def try_parse_text_tool_call(
@@ -103,22 +100,11 @@ def parse_json_tool_call(
         params = obj.get("parameters") or obj.get("arguments") or {}
         return {"name": name, "arguments": json.dumps(params, ensure_ascii=False)}
 
-    # Fuzzy match for MCP tools: LLMs often hallucinate slightly wrong names
-    # (e.g. "mcp__search__search" instead of "mcp__search__web_search").
-    # If there is exactly one known tool from the same MCP server, use it.
-    if name.startswith("mcp__"):
-        parts = name.split("__", 2)
-        if len(parts) >= 2:
-            prefix = f"mcp__{parts[1]}__"
-            candidates = [t for t in known_tools if t.startswith(prefix)]
-            if len(candidates) == 1:
-                logger.warning("Fuzzy MCP tool name correction: %r → %r", name, candidates[0])
-                LLM_TOOL_REPAIRS.labels(stage="fuzzy").inc()
-                params = obj.get("parameters") or obj.get("arguments") or {}
-                return {
-                    "name": candidates[0],
-                    "arguments": json.dumps(params, ensure_ascii=False),
-                }
+    # Keep the known search alias, but never guess an external tool from its server.
+    if name == "mcp__search__search" and "mcp__search__web_search" in known_tools:
+        LLM_TOOL_REPAIRS.labels(stage="fuzzy").inc()
+        params = obj.get("parameters") or obj.get("arguments") or {}
+        return {"name": "mcp__search__web_search", "arguments": json.dumps(params, ensure_ascii=False)}
 
     return None
 

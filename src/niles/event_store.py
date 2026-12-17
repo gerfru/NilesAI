@@ -2,7 +2,7 @@
 """Persistence for calendar sources and events."""
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 import asyncpg
 
@@ -217,4 +217,41 @@ class EventStore:
             date_from,
             date_to,
             user_id,
+        )
+
+    async def sync_status_for_user(self, user_id: int) -> Mapping | None:
+        return await self.pool.fetchrow(
+            """
+            SELECT MIN(last_synced) AS oldest_sync,
+                   BOOL_OR(last_error IS NOT NULL OR last_synced IS NULL) AS incomplete
+            FROM calendar_sources WHERE user_id = $1 AND enabled
+            HAVING COUNT(*) > 0
+            """,
+            user_id,
+        )
+
+    async def overlapping_for_user(
+        self, date_from: datetime, date_to: datetime, user_id: int, limit: int, offset: int = 0
+    ) -> Sequence[Mapping]:
+        """Timed events use local boundaries; iCal DATE values are encoded as midnight UTC."""
+        return await self.pool.fetch(
+            """
+            SELECT e.summary, e.dtstart, e.all_day, cs.name AS calendar_name
+            FROM events e
+            JOIN calendar_sources cs ON e.source_id = cs.id
+            WHERE cs.user_id = $1 AND cs.enabled
+              AND e.dtstart < CASE WHEN e.all_day THEN $5::timestamptz ELSE $3::timestamptz END
+              AND (CASE WHEN e.dtend > e.dtstart THEN e.dtend
+                        ELSE e.dtstart + interval '1 microsecond' END)
+                    > CASE WHEN e.all_day THEN $4::timestamptz ELSE $2::timestamptz END
+            ORDER BY e.all_day DESC NULLS LAST, e.dtstart ASC, e.summary ASC, e.id ASC
+            LIMIT $6 OFFSET $7
+            """,
+            user_id,
+            date_from,
+            date_to,
+            date_from.replace(tzinfo=UTC),
+            date_to.replace(tzinfo=UTC),
+            limit,
+            offset,
         )

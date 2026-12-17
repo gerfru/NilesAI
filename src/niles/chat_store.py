@@ -56,6 +56,17 @@ class ChatStore:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
 
+    async def active_owner(self, chat_id: str) -> int | None:
+        """Resolve the owner of an active chat without returning chat contents."""
+        return await self.pool.fetchval(
+            """
+            SELECT c.user_id FROM chats c
+            JOIN users u ON u.id = c.user_id
+            WHERE c.chat_id = $1 AND c.archived_at IS NULL AND u.is_active
+            """,
+            chat_id,
+        )
+
     async def list_for_user(self, user_id: int) -> list[ChatInfo]:
         """Return all the user's active chats, newest activity first (any project)."""
         rows = await self.pool.fetch(

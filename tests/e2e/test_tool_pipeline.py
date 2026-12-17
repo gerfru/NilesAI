@@ -72,6 +72,18 @@ class TestFindContactPipeline:
 
 
 class TestMemoryPipeline:
+    async def test_web_chat_owner_must_be_active(self, pool_in_tx, seed_e2e_user):
+        from niles.chat_store import ChatStore
+
+        store = ChatStore(pool_in_tx)
+        chat_id = await store.create(seed_e2e_user)
+        assert await store.active_owner(chat_id) == seed_e2e_user
+        assert await store.archive(seed_e2e_user, chat_id)
+        assert await store.active_owner(chat_id) is None
+        second = await store.create(seed_e2e_user)
+        await pool_in_tx.execute("UPDATE users SET is_active = FALSE WHERE id = $1", seed_e2e_user)
+        assert await store.active_owner(second) is None
+
     async def test_remember(self, pool_in_tx, seed_e2e_user):
         """remember tool → value persisted in DB."""
         chat_id = f"web-user-{seed_e2e_user}"
@@ -91,7 +103,9 @@ class TestMemoryPipeline:
         agent = make_e2e_agent(pool_in_tx, fake)
         events = await collect_events(agent, "Merk dir: Ich bin allergisch gegen Nüsse", chat_id=chat_id)
 
-        # Verify value actually written to DB (scoped to user)
+        assert "Soll ich das speichern" in full_text(events)
+        assert await agent.memory.get(seed_e2e_user, "allergie") is None
+        events = await collect_events(agent, "ja", chat_id=chat_id)
         stored = await agent.memory.get(seed_e2e_user, "allergie")
         assert stored == "Nüsse"
         assert events[-1] == {"type": "done"}
@@ -428,6 +442,8 @@ class TestMultiToolPipeline:
         )
         agent = make_e2e_agent(pool_in_tx, fake)
         await collect_events(agent, "Merk dir: Ich habe eine Katze", chat_id=chat_id)
+        await collect_events(agent, "ja", chat_id=chat_id)
+        assert await agent.memory.get(seed_e2e_user, "haustier") == "Katze"
 
         # Second interaction: recall
         fake2 = FakeLLM(

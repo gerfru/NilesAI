@@ -137,7 +137,9 @@ class TestSendWhatsAppOthersFlag:
         # chat_id = web-user-1 so _get_own_phone_number can look up the session
         result = await agent._execute_tool_call(tool_call, chat_id="web-user-1")
 
-        assert result == {"status": "sent", "to": "435000000000"}
+        assert "confirm" in result
+        whatsapp_mock.send_message.assert_not_called()
+        assert "gesendet" in await agent._ctx.handle_confirmation("web-user-1", "ja")
         whatsapp_mock.send_message.assert_called_once()
 
     async def test_send_to_self_via_self_chat_id(self, disabled_config):
@@ -146,9 +148,13 @@ class TestSendWhatsAppOthersFlag:
 
         whatsapp_mock = AsyncMock()
         whatsapp_mock.send_message.return_value = {"status": "sent"}
+        sessions = AsyncMock()
+        sessions.get_by_phone.return_value = {"user_id": 1}
+        sessions.get_session.return_value = {"status": "connected", "instance_name": "demo"}
 
         agent = NilesAgent(
             config=disabled_config,
+            wa_store=sessions,
             contacts=AsyncMock(),
             whatsapp=whatsapp_mock,
             memory=AsyncMock(),
@@ -162,7 +168,9 @@ class TestSendWhatsAppOthersFlag:
 
         result = await agent._execute_tool_call(tool_call, chat_id="wa-self-435000000000")
 
-        assert result == {"status": "sent", "to": "435000000000"}
+        assert "confirm" in result
+        whatsapp_mock.send_message.assert_not_called()
+        assert "gesendet" in await agent._ctx.handle_confirmation("wa-self-435000000000", "ja")
         whatsapp_mock.send_message.assert_called_once()
 
 
