@@ -13,16 +13,16 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous import BadSignature, SignatureExpired
 
 from niles.types import ChatInfo
 
 if TYPE_CHECKING:
     from niles.chat_store import ChatStore
     from niles.config import Settings
-    from niles.types import WhatsAppSession
+    from niles.types import UserInfo, WhatsAppSession
     from niles.whatsapp_store import WhatsAppSessionStore
-    from ._deps import Workspace
+    from ._deps import Provisioner, SessionAuth, Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +96,6 @@ def _is_secure_context(request: Request) -> bool:
     return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
 
-def _get_serializer(request: Request) -> URLSafeTimedSerializer:
-    """Get the session serializer using dedicated session_secret."""
-    return URLSafeTimedSerializer(request.app.state.settings.session_secret)
-
-
 def _invalid_session(user_id: int) -> HTMLResponse:
     logger.warning("Stale session: user_id=%s not in users table", user_id)
     response = HTMLResponse(
@@ -112,7 +107,7 @@ def _invalid_session(user_id: int) -> HTMLResponse:
     return response
 
 
-def _get_session_user(request: Request) -> dict | None:
+def _get_session_user(request: Request, auth: "SessionAuth") -> dict | None:
     """Verify signed session cookie and return user data or None.
 
     Returns dict with keys: uid, email, display_name, avatar_url.
@@ -121,16 +116,14 @@ def _get_session_user(request: Request) -> dict | None:
     if not token or len(token) > 4096:
         return None
     try:
-        serializer = _get_serializer(request)
-        return serializer.loads(token, max_age=COOKIE_MAX_AGE)
+        return auth.serializer.loads(token, max_age=COOKIE_MAX_AGE)
     except BadSignature, SignatureExpired:
         return None
 
 
-def _create_session_cookie(request: Request, response: Response, user: dict) -> None:
+def _create_session_cookie(request: Request, auth: "SessionAuth", response: Response, user: "UserInfo") -> None:
     """Set signed session cookie with user data."""
-    serializer = _get_serializer(request)
-    token = serializer.dumps(
+    token = auth.serializer.dumps(
         {
             "uid": user["id"],
             "email": user["email"],
@@ -188,6 +181,7 @@ def _set_csrf_cookie(request: Request, response: Response) -> None:
 
 async def _require_auth_and_csrf(
     request: Request,
+    auth: "SessionAuth",
 ) -> tuple[dict | None, Response | None]:
     """Check session + CSRF + user existence in DB.
 
@@ -195,7 +189,7 @@ async def _require_auth_and_csrf(
     Invalidates session cookie when the user row no longer exists (e.g. after
     a database reset while the browser still holds a signed cookie).
     """
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return None, PlainTextResponse("Bitte erneut anmelden.", status_code=401, headers={"HX-Redirect": "/ui/login"})
     if not _verify_csrf(request):
@@ -203,9 +197,8 @@ async def _require_auth_and_csrf(
 
     # Verify user still exists in DB and refresh is_admin from DB
     uid = user.get("uid")
-    user_store = getattr(request.app.state, "user_store", None)
-    if uid and user_store:
-        db_row = await user_store.get_by_id(uid)
+    if uid:
+        db_row = await auth.users.get_by_id(uid)
         if db_row is None:
             logger.warning("Stale session: user_id=%s not in users table", uid)
             response = PlainTextResponse(
@@ -222,12 +215,13 @@ async def _require_auth_and_csrf(
 
 async def _require_admin(
     request: Request,
+    auth: "SessionAuth",
 ) -> tuple[dict | None, Response | None]:
     """Check session + CSRF + admin status. Returns (user, None) or (None, error).
 
     Use for mutating endpoints (POST/DELETE) that need CSRF protection.
     """
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return None, error
     assert user is not None
@@ -238,19 +232,19 @@ async def _require_admin(
 
 async def _require_auth_page(
     request: Request,
+    auth: "SessionAuth",
 ) -> tuple[dict | None, Response | None]:
     """Check session + verify user exists in DB (no CSRF). For GET pages.
 
     Invalidates session when the user row no longer exists in the DB.
     """
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return None, RedirectResponse(url="/ui/login", status_code=303)
 
     uid = user.get("uid")
-    user_store = getattr(request.app.state, "user_store", None)
-    if uid and user_store:
-        db_row = await user_store.get_by_id(uid)
+    if uid:
+        db_row = await auth.users.get_by_id(uid)
         if db_row is None:
             response = RedirectResponse(url="/ui/login", status_code=303)
             response.delete_cookie(SESSION_COOKIE_NAME)
@@ -263,9 +257,10 @@ async def _require_auth_page(
 
 async def _require_admin_page(
     request: Request,
+    auth: "SessionAuth",
 ) -> tuple[dict | None, Response | None]:
     """Check session + admin status (no CSRF). For GET admin pages."""
-    user, error = await _require_auth_page(request)
+    user, error = await _require_auth_page(request, auth)
     if error:
         return None, error
     assert user is not None
@@ -355,14 +350,15 @@ async def _resolve_active_chat(chat_store: "ChatStore", user: dict, chat_param: 
     return await chat_store.create(uid)
 
 
-async def _maybe_provision_vikunja(request: Request, user_id: int, email: str, *, password: str | None = None) -> None:
+async def _maybe_provision_vikunja(
+    provisioner: "Provisioner", user_id: int, email: str, *, password: str | None = None
+) -> None:
     """Auto-provision Vikunja account after login (no-op if not configured).
 
     When *password* is provided (password login), syncs it to Vikunja so the
     user can log into Vikunja with the same credentials.  Without password
     (Google OAuth), falls back to HMAC-derived internal password.
     """
-    provisioner = request.app.state.vikunja_provisioner
     if provisioner:
         if password:
             await provisioner.sync_password(user_id, email, password)
@@ -403,19 +399,18 @@ async def _resolve_channel(
     return _user_chat_id(user), False
 
 
-def _google_configured(request: Request) -> bool:
+def _google_configured(settings: "Settings") -> bool:
     """Check if Google OAuth credentials are configured."""
-    s = request.app.state.settings
-    return bool(s.google_client_id and s.google_client_secret)
+    return bool(settings.google_client_id and settings.google_client_secret)
 
 
-def _build_redirect_uri(request: Request, path: str = "/ui/callback/google") -> str:
+def _build_redirect_uri(settings: "Settings", path: str = "/ui/callback/google") -> str:
     """Build Google OAuth redirect URI from configured base_url.
 
     Raises ValueError if base_url is not configured — OAuth requires a
     stable redirect URI and trusting X-Forwarded-Host is unsafe.
     """
-    base_url = request.app.state.settings.base_url
+    base_url = settings.base_url
     if not base_url:
         raise ValueError("BASE_URL must be configured for OAuth")
     return f"{base_url.rstrip('/')}{path}"

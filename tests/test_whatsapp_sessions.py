@@ -247,7 +247,13 @@ class TestWebhookIncoming:
         request.app = mock_app
         request.json.return_value = webhook_payload
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "received", "sender": "435000000000"}
 
@@ -270,7 +276,13 @@ class TestWebhookIncoming:
             },
         }
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "ignored", "reason": "group message"}
         mock_app.state.agent.process_event.assert_not_called()
@@ -296,7 +308,13 @@ class TestWebhookIncoming:
             },
         }
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         # Should use phone from remoteJidAlt, not the LID
         assert result == {"status": "received", "sender": "435000000000"}
@@ -325,7 +343,13 @@ class TestWebhookIncoming:
             },
         }
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "processed", "trigger": "self-chat"}
         # Reply should use phone-based JID, not LID
@@ -341,7 +365,13 @@ class TestWebhookIncoming:
         request.app = mock_app
         request.json.return_value = webhook_payload
 
-        await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         mock_app.state.agent.process_event.assert_not_called()
         mock_app.state.whatsapp_action.send_message.assert_not_called()

@@ -13,16 +13,17 @@ from ._core import (
     router,
     templates,
 )
-from ._deps import get_vikunja_setup
+from ._deps import SessionDep, get_vikunja_setup
 
 
 @router.get("/api/vikunja/status", response_class=HTMLResponse)
 async def vikunja_status(
     request: Request,
+    auth: SessionDep,
     vikunja_setup: VikunjaSetupAction | None = Depends(get_vikunja_setup),
 ) -> Response:
     """Return Vikunja connection status fragment."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -40,12 +41,13 @@ async def vikunja_status(
 @router.post("/api/vikunja/connect", response_class=HTMLResponse)
 async def vikunja_connect(
     request: Request,
+    auth: SessionDep,
     api_token: str = Form(...),
     api_url: str = Form(""),
     vikunja_setup: VikunjaSetupAction | None = Depends(get_vikunja_setup),
 ) -> Response:
     """Save Vikunja API token for the current user."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -90,10 +92,11 @@ async def vikunja_connect(
 @router.post("/api/vikunja/disconnect", response_class=HTMLResponse)
 async def vikunja_disconnect(
     request: Request,
+    auth: SessionDep,
     vikunja_setup: VikunjaSetupAction | None = Depends(get_vikunja_setup),
 ) -> Response:
     """Remove Vikunja API token for current user."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None

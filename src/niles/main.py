@@ -16,7 +16,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request, Security
@@ -36,6 +36,7 @@ from .config import Settings
 from .jobs.briefing import BriefingDelivery
 from .sources.signal import signal_listener
 from .sources.web import router as web_router
+from .sources.web._deps import ActiveSettings, Agent, get_pool
 from .sources.whatsapp import router as whatsapp_router
 from .startup import (
     BackgroundJobs,
@@ -49,6 +50,9 @@ from .startup import (
     setup_scheduler,
     setup_stores,
 )
+
+if TYPE_CHECKING:
+    import asyncpg
 
 logger = logging.getLogger(__name__)
 
@@ -169,31 +173,7 @@ async def _start(
         stores["notion_store"], settings, actions["agent"], sched["scheduler"], resources
     )
 
-    # Wire app.state for route handlers
-    app.state.settings = settings
-    app.state.pool = pool
-    app.state.agent = actions["agent"]
-    app.state.whatsapp_action = actions["whatsapp_action"]
-    app.state.settings_store = stores["settings_store"]
-    app.state.user_store = stores["user_store"]
-    app.state.admin_action = stores["admin_action"]
-    app.state.wa_store = stores["wa_store"]
-    app.state.vikunja_store = stores["vikunja_store"]
-    app.state.vikunja_provisioner = stores["vikunja_provisioner"]
-    app.state.signal_action = actions["signal_action"]
-    app.state.signal_store = actions["signal_store"]
-    app.state.http_clients = stores["http_clients"]
-
-    # Start Signal WebSocket listener if phone number is already known
-    signal_setup = actions["signal_setup_action"]
-    if signal_setup and settings.signal_phone_number and not signal_setup.disabled:
-        signal_setup.listener = jobs.start(signal_listener(app.state, shutdown_event))
-        logger.info("Signal WebSocket listener started")
-
-    # Typed startup container — the single source for dependency injection.
-    # Routes migrated to Depends() read from here (see sources/web/_deps.py);
-    # the individual app.state.* attrs above remain for not-yet-migrated routers.
-    app.state.ctx = StartupContext(
+    ctx = StartupContext(
         shutdown_event=shutdown_event,
         settings=settings,
         pool=pool,
@@ -239,6 +219,11 @@ async def _start(
         encryptor=encryptor,
         overrides=stores["overrides"],
     )
+    app.state.ctx = ctx
+    signal_setup = ctx.signal_setup_action
+    if signal_setup and settings.signal_phone_number and not signal_setup.disabled:
+        signal_setup.listener = jobs.start(signal_listener(ctx, shutdown_event))
+        logger.info("Signal WebSocket listener started")
 
 
 def _get_client_ip(request: Request, trusted_proxy: str) -> str:
@@ -273,8 +258,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path in ("/health", "/ready") or request.url.path.startswith("/static"):
             return await call_next(request)
 
-        trusted_proxy = getattr(request.app.state, "settings", None)
-        trusted_proxy = trusted_proxy.trusted_proxy if trusted_proxy else ""
+        ctx = getattr(request.app.state, "ctx", None)
+        trusted_proxy = ctx.settings.trusted_proxy if ctx else ""
         client_ip = _get_client_ip(request, trusted_proxy)
         now = time.monotonic()
         window = now - 60.0
@@ -419,11 +404,11 @@ _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
 async def require_api_key(
-    request: Request,
+    settings: ActiveSettings,
     api_key: str | None = Security(_api_key_header),
 ) -> str:
     """Validate X-API-Key header against settings.niles_api_key."""
-    expected = request.app.state.settings.niles_api_key
+    expected = settings.niles_api_key
     if not api_key or len(api_key) > 256 or not hmac.compare_digest(api_key, expected):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
     return api_key
@@ -436,17 +421,15 @@ async def root() -> RedirectResponse:
 
 
 @app.get("/metrics")
-async def metrics(_key: str = Depends(require_api_key)) -> Response:
+async def metrics(_key: str = Depends(require_api_key), pool: "asyncpg.Pool" = Depends(get_pool)) -> Response:
     """Prometheus metrics endpoint (API-key protected)."""
     from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
     from .metrics import DB_POOL_FREE, DB_POOL_SIZE
 
     # Update DB pool saturation gauges on each scrape
-    pool = getattr(app.state, "pool", None)
-    if pool is not None:
-        DB_POOL_SIZE.set(pool.get_size())
-        DB_POOL_FREE.set(pool.get_idle_size())
+    DB_POOL_SIZE.set(pool.get_size())
+    DB_POOL_FREE.set(pool.get_idle_size())
 
     return Response(
         content=generate_latest(),
@@ -461,9 +444,9 @@ async def health() -> dict[str, str]:
 
 
 @app.get("/ready", response_model=None)
-async def readiness() -> JSONResponse | dict[str, str]:
+async def readiness(pool: "asyncpg.Pool" = Depends(get_pool)) -> JSONResponse | dict[str, str]:
     """Readiness probe: checks DB connectivity and migration status."""
-    if error := await schema_error(app.state.ctx.pool):
+    if error := await schema_error(pool):
         return JSONResponse(
             status_code=503,
             content={"status": "not_ready", "errors": [error]},
@@ -500,10 +483,9 @@ class ChatRequest(BaseModel):
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest, _key: str = Depends(require_api_key)) -> dict[str, Any]:
+async def chat(request: ChatRequest, _key: str = Depends(require_api_key), *, agent: Agent) -> dict[str, Any]:
     """Direct chat endpoint for testing (no WhatsApp)."""
     chat_id = f"web-user-{request.user_id}" if request.user_id else "api"
-    agent = app.state.agent
     event = {
         "type": "chat",
         "from": chat_id,

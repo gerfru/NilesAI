@@ -11,8 +11,11 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 
+import httpx
 from fastapi import Depends, Request
+from itsdangerous import URLSafeTimedSerializer
 
+from ...actions.admin import AdminAction
 from ...actions.contacts import ContactsAction
 from ...actions.notion_jobs import NotionSetupAction
 from ...actions.settings import SettingsAction
@@ -31,9 +34,13 @@ from ...project_store import ProjectStore
 from ...sync.caldav import CalDAVSync
 from ...sync.carddav_manager import CardDAVSourceManager
 from ...sync.manager import CalendarSourceManager
+from ...user_store import UserStore
+from ...vikunja_provisioning import VikunjaProvisioner
 from ...whatsapp_store import WhatsAppSessionStore
 
 if TYPE_CHECKING:
+    import asyncpg
+
     from ...startup import StartupContext
 
 
@@ -43,6 +50,26 @@ def _ctx(request: Request) -> "StartupContext":
 
 async def get_settings(request: Request) -> Settings:
     return _ctx(request).settings
+
+
+async def get_pool(request: Request) -> "asyncpg.Pool":
+    return _ctx(request).pool
+
+
+async def get_users(request: Request) -> UserStore:
+    return _ctx(request).user_store
+
+
+async def get_admin(request: Request) -> AdminAction:
+    return _ctx(request).admin_action
+
+
+async def get_google_client(request: Request) -> httpx.AsyncClient:
+    return _ctx(request).http_clients.google_oauth
+
+
+async def get_provisioner(request: Request) -> VikunjaProvisioner | None:
+    return _ctx(request).vikunja_provisioner
 
 
 async def get_settings_action(request: Request) -> SettingsAction:
@@ -90,6 +117,10 @@ async def get_shutdown_event(request: Request) -> asyncio.Event:
 
 
 ActiveSettings = Annotated[Settings, Depends(get_settings)]
+Users = Annotated[UserStore, Depends(get_users)]
+Admin = Annotated[AdminAction, Depends(get_admin)]
+GoogleClient = Annotated[httpx.AsyncClient, Depends(get_google_client)]
+Provisioner = Annotated[VikunjaProvisioner | None, Depends(get_provisioner)]
 SettingsService = Annotated[SettingsAction, Depends(get_settings_action)]
 Agent = Annotated[NilesAgent, Depends(get_agent)]
 NotionSetup = Annotated[NotionSetupAction, Depends(get_notion_setup)]
@@ -101,6 +132,19 @@ History = Annotated[ConversationHistory, Depends(get_history)]
 WhatsAppSessions = Annotated[WhatsAppSessionStore, Depends(get_whatsapp_sessions)]
 WhatsAppService = Annotated[WhatsAppAction, Depends(get_whatsapp_action)]
 ShutdownEvent = Annotated[asyncio.Event, Depends(get_shutdown_event)]
+
+
+@dataclass(frozen=True)
+class SessionAuth:
+    serializer: URLSafeTimedSerializer
+    users: UserStore
+
+
+async def get_session_auth(settings: ActiveSettings, users: Users) -> SessionAuth:
+    return SessionAuth(URLSafeTimedSerializer(settings.session_secret), users)
+
+
+SessionDep = Annotated[SessionAuth, Depends(get_session_auth)]
 
 
 @dataclass(frozen=True)

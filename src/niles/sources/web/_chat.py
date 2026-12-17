@@ -30,6 +30,7 @@ from ._core import (
     templates,
 )
 from ._deps import (
+    SessionDep,
     ActiveSettings,
     Agent,
     Chats,
@@ -99,6 +100,7 @@ async def _fetch_wa_history(
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
+    auth: SessionDep,
     workspace: WorkspaceDep,
     history: History,
     wa_store: WhatsAppSessions,
@@ -107,7 +109,7 @@ async def chat_page(
     chat: str = "",
 ) -> Response:
     """Chat page with channel selection and per-user conversation history."""
-    user, error = await _require_auth_page(request)
+    user, error = await _require_auth_page(request, auth)
     if error:
         return error
     assert user is not None
@@ -166,6 +168,7 @@ async def chat_page(
 @router.get("/api/chat/history", response_class=HTMLResponse)
 async def chat_history(
     request: Request,
+    auth: SessionDep,
     settings: ActiveSettings,
     chat_store: Chats,
     history: History,
@@ -176,7 +179,7 @@ async def chat_history(
     chat: str = "",
 ) -> Response:
     """Load older chat messages (pagination), channel-aware."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -254,6 +257,7 @@ async def _prepare_send(
 @router.post("/api/chat", response_class=HTMLResponse)
 async def chat_send(
     request: Request,
+    auth: SessionDep,
     chat_store: Chats,
     agent: Agent,
     settings: ActiveSettings,
@@ -264,7 +268,7 @@ async def chat_send(
     project: Annotated[str, Form()] = "",
 ) -> Response:
     """Process a chat message, return HTML fragment with user + assistant bubbles."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -357,6 +361,7 @@ async def _enrich_with_notion_context(message: str, retriever: NotionRetriever) 
 @router.post("/api/chat/stream")
 async def chat_stream(
     request: Request,
+    auth: SessionDep,
     chat_store: Chats,
     agent: Agent,
     settings: ActiveSettings,
@@ -375,7 +380,7 @@ async def chat_stream(
     reconnect semantics (retry/last-event-id) don't apply.  A dropped
     connection simply ends the stream; the user re-sends if needed.
     """
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -446,9 +451,9 @@ async def chat_stream(
 
 
 @router.post("/api/chat/clear", response_class=HTMLResponse)
-async def chat_clear(request: Request, chat_store: Chats, chat: str = Form(...)) -> Response:
+async def chat_clear(request: Request, auth: SessionDep, chat_store: Chats, chat: str = Form(...)) -> Response:
     """Archive the active chat (soft-delete), then reload onto another chat."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -459,9 +464,11 @@ async def chat_clear(request: Request, chat_store: Chats, chat: str = Form(...))
 
 
 @router.post("/api/chats", response_class=HTMLResponse)
-async def chat_create(request: Request, chat_store: Chats, project: Annotated[str, Form()] = "") -> Response:
+async def chat_create(
+    request: Request, auth: SessionDep, chat_store: Chats, project: Annotated[str, Form()] = ""
+) -> Response:
     """Create a new empty chat (optionally inside a project) and switch to it."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -479,6 +486,7 @@ async def chat_create(request: Request, chat_store: Chats, project: Annotated[st
 @router.post("/api/chats/{chat_id}/move", response_class=HTMLResponse)
 async def chat_move(
     request: Request,
+    auth: SessionDep,
     chat_id: str,
     store: Chats,
     projects: Projects,
@@ -486,7 +494,7 @@ async def chat_move(
     expected: Annotated[str, Form()] = "",
 ) -> Response:
     """Move a chat into a project (or out, when project is empty)."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -512,10 +520,10 @@ async def chat_move(
 
 @router.patch("/api/chats/{chat_id}", response_class=HTMLResponse)
 async def chat_rename(
-    request: Request, chat_id: str, workspace: WorkspaceDep, title: Annotated[str, Form()] = ""
+    request: Request, auth: SessionDep, chat_id: str, workspace: WorkspaceDep, title: Annotated[str, Form()] = ""
 ) -> Response:
     """Rename a chat; returns the refreshed sidebar list."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -531,6 +539,6 @@ async def chat_rename(
 
 
 @router.post("/api/chats/{chat_id}/archive", response_class=HTMLResponse)
-async def chat_archive(request: Request, chat_id: str, chat_store: Chats) -> Response:
+async def chat_archive(request: Request, auth: SessionDep, chat_id: str, chat_store: Chats) -> Response:
     """Archive a chat (soft-delete) from the sidebar, then reload."""
-    return await chat_clear(request, chat_store, chat_id)
+    return await chat_clear(request, auth, chat_store, chat_id)

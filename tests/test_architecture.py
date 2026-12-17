@@ -10,11 +10,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "niles"
-LEGACY_ROUTERS = {
-    "_admin",
-    "_auth",
-    "_core",
-}
 
 
 def is_store(module: str) -> bool:
@@ -110,16 +105,27 @@ def test_runtime_imports(modules):
 def test_web_dependencies(modules):
     direct = set()
     for name, (_, tree) in modules.items():
-        if not name.startswith("niles.sources.web.") or name == "niles.sources.web._deps":
+        if name == "niles.sources.web._deps":
             continue
-        for node in ast.walk(tree):
+        if name == "niles.main":
+            roots = [
+                fn
+                for fn in tree.body
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and (fn.name == "require_api_key" or any(ast.unparse(d).startswith("app.") for d in fn.decorator_list))
+            ]
+        elif name.startswith("niles.sources.web.") or name == "niles.sources.whatsapp":
+            roots = [tree]
+        else:
+            continue
+        for node in (node for root in roots for node in ast.walk(root)):
             if (
                 isinstance(node, ast.Attribute)
                 and node.attr == "state"
                 and (ast.unparse(node.value) == "app" or ast.unparse(node.value).endswith(".app"))
             ):
                 direct.add(name.removeprefix("niles.sources.web."))
-    assert direct == LEGACY_ROUTERS, "Use Depends providers; remove migrated routers from the exceptions"
+    assert not direct, f"Use Depends providers instead of app.state: {direct}"
 
 
 @pytest.mark.parametrize(

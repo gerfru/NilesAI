@@ -205,7 +205,9 @@ class TestWebhookAuth:
         request.app = mock_app
         request.json.return_value = webhook_payload
 
-        result = await whatsapp_webhook(request, token="wrong-token")
+        result = await whatsapp_webhook(
+            request, mock_app.state.settings, mock_app.state.agent, mock_app.state.whatsapp_action, token="wrong-token"
+        )
 
         assert result.status_code == 401
         mock_app.state.agent.process_event.assert_not_called()
@@ -217,7 +219,9 @@ class TestWebhookAuth:
         request.app = mock_app
         request.json.return_value = webhook_payload
 
-        result = await whatsapp_webhook(request, token="")
+        result = await whatsapp_webhook(
+            request, mock_app.state.settings, mock_app.state.agent, mock_app.state.whatsapp_action, token=""
+        )
 
         assert result.status_code == 401
 
@@ -229,7 +233,9 @@ class TestWebhookAuth:
         request.json.return_value = webhook_payload
 
         token = mock_app.state.settings.webhook_token
-        result = await whatsapp_webhook(request, token=token)
+        result = await whatsapp_webhook(
+            request, mock_app.state.settings, mock_app.state.agent, mock_app.state.whatsapp_action, token=token
+        )
 
         assert result == {"status": "received", "sender": "435000000000"}
 
@@ -241,7 +247,13 @@ class TestWebhookAuth:
         request.app = mock_app
         request.json.return_value = webhook_payload
 
-        result = await whatsapp_webhook(request, token=mock_app.state.settings.evolution_api_key)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=mock_app.state.settings.evolution_api_key,
+        )
 
         assert result.status_code == 401
         mock_app.state.agent.process_event.assert_not_called()

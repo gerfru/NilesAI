@@ -15,7 +15,7 @@ from ._core import (
     router,
     templates,
 )
-from ._deps import Projects, WorkspaceDep
+from ._deps import SessionDep, Projects, WorkspaceDep
 
 
 def _validate_project(name: str, instructions: str) -> Response | None:
@@ -27,9 +27,9 @@ def _validate_project(name: str, instructions: str) -> Response | None:
 
 
 @router.get("/projects", response_class=HTMLResponse)
-async def projects_page(request: Request, workspace: WorkspaceDep) -> Response:
+async def projects_page(request: Request, auth: SessionDep, workspace: WorkspaceDep) -> Response:
     """Project overview: the user's projects with chat counts."""
-    user, error = await _require_auth_page(request)
+    user, error = await _require_auth_page(request, auth)
     if error:
         return error
     assert user is not None
@@ -45,9 +45,9 @@ async def projects_page(request: Request, workspace: WorkspaceDep) -> Response:
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-async def project_detail_page(request: Request, project_id: str, workspace: WorkspaceDep) -> Response:
+async def project_detail_page(request: Request, auth: SessionDep, project_id: str, workspace: WorkspaceDep) -> Response:
     """Project detail: custom instructions + the chats inside the project."""
-    user, error = await _require_auth_page(request)
+    user, error = await _require_auth_page(request, auth)
     if error:
         return error
     assert user is not None
@@ -70,12 +70,13 @@ async def project_detail_page(request: Request, project_id: str, workspace: Work
 @router.post("/api/projects", response_class=HTMLResponse)
 async def project_create(
     request: Request,
+    auth: SessionDep,
     projects: Projects,
     name: Annotated[str, Form()] = "",
     instructions: Annotated[str, Form()] = "",
 ) -> Response:
     """Create a project and open its detail page."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -90,13 +91,14 @@ async def project_create(
 @router.patch("/api/projects/{project_id}", response_class=HTMLResponse)
 async def project_update(
     request: Request,
+    auth: SessionDep,
     project_id: str,
     projects: Projects,
     name: Annotated[str, Form()] = "",
     instructions: Annotated[str, Form()] = "",
 ) -> Response:
     """Update a project's name + custom instructions."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -112,9 +114,9 @@ async def project_update(
 
 @router.post("/api/projects/{project_id}/pin")
 async def project_pin(
-    request: Request, project_id: str, projects: Projects, pinned: Annotated[str, Form()] = ""
+    request: Request, auth: SessionDep, project_id: str, projects: Projects, pinned: Annotated[str, Form()] = ""
 ) -> Response:
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -126,9 +128,9 @@ async def project_pin(
 
 
 @router.post("/api/projects/{project_id}/archive", response_class=HTMLResponse)
-async def project_archive(request: Request, project_id: str, projects: Projects) -> Response:
+async def project_archive(request: Request, auth: SessionDep, project_id: str, projects: Projects) -> Response:
     """Archive a project (soft-delete); its chats fall back to 'no project'."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None

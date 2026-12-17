@@ -42,11 +42,11 @@ def test_signal_listener_only_starts_when_activated_on_restart(monkeypatch):
         patch("niles.main.signal_listener", new_callable=AsyncMock) as listener,
     ):
         with TestClient(app):
-            assert not app.state.settings.signal_phone_number
+            assert not app.state.ctx.settings.signal_phone_number
             listener.assert_not_called()
         stored[:] = [{"key": "signal_phone_number", "value": '"+43456"'}]
         with TestClient(app):
-            assert app.state.settings.signal_phone_number == "+43456"
+            assert app.state.ctx.settings.signal_phone_number == "+43456"
         listener.assert_awaited_once()
 
 

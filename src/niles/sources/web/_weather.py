@@ -14,7 +14,7 @@ from ._core import (
     router,
     templates,
 )
-from ._deps import ActiveSettings, Weather
+from ._deps import SessionDep, ActiveSettings, Weather
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +22,12 @@ logger = logging.getLogger(__name__)
 @router.get("/api/weather/location-search", response_class=HTMLResponse)
 async def weather_location_search(
     request: Request,
+    auth: SessionDep,
     weather_action: Weather,
     q: str = Query(default="", min_length=2, max_length=100),
 ) -> Response:
     """Proxy location search via Open-Meteo Geocoding API, return HTMX fragment."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -67,6 +68,7 @@ async def weather_location_search(
 @router.post("/api/weather/location", response_class=HTMLResponse)
 async def weather_location_set(
     request: Request,
+    auth: SessionDep,
     settings: ActiveSettings,
     weather_action: Weather,
     latitude: str = Form(...),
@@ -74,7 +76,7 @@ async def weather_location_set(
     location_name: str = Form(""),
 ) -> Response:
     """Save weather location (latitude, longitude, display name)."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
 
@@ -103,9 +105,11 @@ async def weather_location_set(
 
 
 @router.post("/api/weather/location/remove", response_class=HTMLResponse)
-async def weather_location_remove(request: Request, settings: ActiveSettings, weather_action: Weather) -> Response:
+async def weather_location_remove(
+    request: Request, auth: SessionDep, settings: ActiveSettings, weather_action: Weather
+) -> Response:
     """Remove weather location configuration."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
 

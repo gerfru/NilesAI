@@ -9,7 +9,7 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from functools import cache, wraps
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
 import httpx
@@ -112,6 +112,10 @@ def _parse_briefing_time(time_str: str) -> tuple[int, int]:
         return 7, 30
 
 
+if TYPE_CHECKING:
+    from .vikunja_provisioning import VikunjaProvisioner
+
+
 @dataclass
 class StartupContext:
     """Holds all objects created during startup for app.state wiring."""
@@ -139,19 +143,19 @@ class StartupContext:
     carddav_manager: CardDAVSourceManager
     weather_action: WeatherAction
     contacts_action: ContactsAction
+    http_clients: HttpClients
+    admin_action: AdminAction
     signal_store: SignalMessageStore | None = None
 
     # Managers
     caldav_sync: CalDAVSync | None = None
     calendar_manager: CalendarSourceManager | None = None
-    http_clients: HttpClients | None = None
     mcp_manager: MCPManager | None = None
 
     # Actions
-    admin_action: AdminAction | None = None
     wa_setup_action: WhatsAppSetupAction | None = None
     vikunja_setup_action: VikunjaSetupAction | None = None
-    vikunja_provisioner: object | None = None
+    vikunja_provisioner: "VikunjaProvisioner | None" = None
     signal_action: SignalAction | None = None
     signal_setup_action: SignalSetupAction | None = None
     calendar_action: CalendarAction | None = None

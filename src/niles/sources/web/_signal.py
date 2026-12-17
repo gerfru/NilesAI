@@ -13,13 +13,15 @@ from ._core import (
     templates,
 )
 
-from ._deps import ActiveSettings, SignalService, SignalSetup
+from ._deps import SessionDep, ActiveSettings, SignalService, SignalSetup
 
 logger = logging.getLogger(__name__)
 
 
 @router.get("/api/signal/status", response_class=HTMLResponse)
-async def signal_status(request: Request, settings: ActiveSettings, signal_setup: SignalSetup) -> Response:
+async def signal_status(
+    request: Request, auth: SessionDep, settings: ActiveSettings, signal_setup: SignalSetup
+) -> Response:
     """Return Signal connection status fragment.
 
     Auto-discovers the phone number after QR-code linking via /v1/accounts
@@ -28,7 +30,7 @@ async def signal_status(request: Request, settings: ActiveSettings, signal_setup
     Query params:
         linking=1  Keep "connecting" state while user scans QR code.
     """
-    user, error = await _require_admin_page(request)
+    user, error = await _require_admin_page(request, auth)
     if error:
         return error
 
@@ -46,9 +48,9 @@ async def signal_status(request: Request, settings: ActiveSettings, signal_setup
 
 
 @router.get("/api/signal/qrcode")
-async def signal_qrcode(request: Request, signal_action: SignalService) -> Response:
+async def signal_qrcode(request: Request, auth: SessionDep, signal_action: SignalService) -> Response:
     """Proxy QR code PNG from signal-cli-rest-api (admin only)."""
-    user, error = await _require_admin_page(request)
+    user, error = await _require_admin_page(request, auth)
     if error:
         return error
 
@@ -63,9 +65,9 @@ async def signal_qrcode(request: Request, signal_action: SignalService) -> Respo
 
 
 @router.post("/api/signal/link", response_class=HTMLResponse)
-async def signal_link(request: Request, signal_setup: SignalSetup) -> Response:
+async def signal_link(request: Request, auth: SessionDep, signal_setup: SignalSetup) -> Response:
     """Start linking process (show QR code)."""
-    user, error = await _require_admin(request)
+    user, error = await _require_admin(request, auth)
     if error:
         return error
 
@@ -82,9 +84,11 @@ async def signal_link(request: Request, signal_setup: SignalSetup) -> Response:
 
 
 @router.post("/api/signal/disconnect", response_class=HTMLResponse)
-async def signal_disconnect(request: Request, settings: ActiveSettings, signal_setup: SignalSetup) -> Response:
+async def signal_disconnect(
+    request: Request, auth: SessionDep, settings: ActiveSettings, signal_setup: SignalSetup
+) -> Response:
     """Unlink Signal device, stop listener, clear phone number."""
-    _user, error = await _require_admin(request)
+    _user, error = await _require_admin(request, auth)
     if error:
         return error
 

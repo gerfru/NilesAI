@@ -13,13 +13,13 @@ from ._core import (
     templates,
 )
 
-from ._deps import WhatsAppSetup
+from ._deps import SessionDep, WhatsAppSetup
 
 
 @router.get("/api/whatsapp/status", response_class=HTMLResponse)
-async def whatsapp_status(request: Request, wa_setup: WhatsAppSetup) -> Response:
+async def whatsapp_status(request: Request, auth: SessionDep, wa_setup: WhatsAppSetup) -> Response:
     """Return WhatsApp connection status fragment."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -31,9 +31,9 @@ async def whatsapp_status(request: Request, wa_setup: WhatsAppSetup) -> Response
 
 
 @router.post("/api/whatsapp/connect", response_class=HTMLResponse)
-async def whatsapp_connect(request: Request, wa_setup: WhatsAppSetup) -> Response:
+async def whatsapp_connect(request: Request, auth: SessionDep, wa_setup: WhatsAppSetup) -> Response:
     """Create an Evolution API instance and return QR code fragment."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None
@@ -50,9 +50,9 @@ async def whatsapp_connect(request: Request, wa_setup: WhatsAppSetup) -> Respons
 
 
 @router.post("/api/whatsapp/disconnect", response_class=HTMLResponse)
-async def whatsapp_disconnect(request: Request, wa_setup: WhatsAppSetup) -> Response:
+async def whatsapp_disconnect(request: Request, auth: SessionDep, wa_setup: WhatsAppSetup) -> Response:
     """Logout and delete the user's Evolution API instance."""
-    user, error = await _require_auth_and_csrf(request)
+    user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     assert user is not None

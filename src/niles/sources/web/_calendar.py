@@ -12,7 +12,7 @@ from ._core import (
     router,
     templates,
 )
-from ._deps import CalDAV, Calendar
+from ._deps import SessionDep, CalDAV, Calendar
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +21,9 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/api/caldav/calendars", response_class=HTMLResponse)
-async def caldav_calendars(request: Request, caldav: CalDAV) -> Response:
+async def caldav_calendars(request: Request, auth: SessionDep, caldav: CalDAV) -> Response:
     """Discover available CalDAV calendars, return checkboxes fragment."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -53,9 +53,9 @@ async def caldav_calendars(request: Request, caldav: CalDAV) -> Response:
 
 
 @router.get("/api/calendar/sources", response_class=HTMLResponse)
-async def calendar_sources_list(request: Request, manager: Calendar) -> Response:
+async def calendar_sources_list(request: Request, auth: SessionDep, manager: Calendar) -> Response:
     """Return htmx fragment listing all calendar sources."""
-    user = _get_session_user(request)
+    user = _get_session_user(request, auth)
     if user is None:
         return Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
 
@@ -76,6 +76,7 @@ async def calendar_sources_list(request: Request, manager: Calendar) -> Response
 @router.post("/api/calendar/sources", response_class=HTMLResponse)
 async def calendar_source_add(
     request: Request,
+    auth: SessionDep,
     manager: Calendar,
     source_type: str = Form(...),
     name: str = Form(""),
@@ -84,7 +85,7 @@ async def calendar_source_add(
     auth_password: str = Form(""),
 ) -> Response:
     """Add a new calendar source and return updated sources list."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     if _user is None:
@@ -133,9 +134,9 @@ async def calendar_source_add(
 
 
 @router.delete("/api/calendar/sources/{source_id}", response_class=HTMLResponse)
-async def calendar_source_remove(request: Request, source_id: int, manager: Calendar) -> Response:
+async def calendar_source_remove(request: Request, auth: SessionDep, source_id: int, manager: Calendar) -> Response:
     """Remove a calendar source (CASCADE deletes events)."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     if _user is None:
@@ -154,9 +155,9 @@ async def calendar_source_remove(request: Request, source_id: int, manager: Cale
 
 
 @router.post("/api/calendar/sources/{source_id}/sync", response_class=HTMLResponse)
-async def calendar_source_sync(request: Request, source_id: int, manager: Calendar) -> Response:
+async def calendar_source_sync(request: Request, auth: SessionDep, source_id: int, manager: Calendar) -> Response:
     """Sync a single calendar source."""
-    _user, error = await _require_auth_and_csrf(request)
+    _user, error = await _require_auth_and_csrf(request, auth)
     if error:
         return error
     if _user is None:

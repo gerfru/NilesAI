@@ -126,7 +126,13 @@ class TestSelfChatWebhook:
         request.app = mock_app
         request.json.return_value = self._self_chat_payload("Hey Niles, was steht morgen an?")
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "processed", "trigger": "self-chat"}
         mock_app.state.agent.process_event.assert_called_once()
@@ -149,7 +155,13 @@ class TestSelfChatWebhook:
         request.app = mock_app
         request.json.return_value = self._self_chat_payload("Einkaufsliste fuer morgen")
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "ignored", "reason": "own message without trigger"}
         mock_app.state.agent.process_event.assert_not_called()
@@ -163,7 +175,13 @@ class TestSelfChatWebhook:
         request.app = mock_app
         request.json.return_value = self._self_chat_payload("Hey Niles")
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "processed", "trigger": "self-chat"}
         event = mock_app.state.agent.process_event.call_args[0][0]
@@ -189,7 +207,13 @@ class TestSelfChatWebhook:
             },
         }
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "received", "sender": "436609999999"}
         mock_app.state.agent.process_event.assert_not_called()
@@ -219,7 +243,13 @@ class TestSelfChatWebhook:
             },
         }
 
-        result = await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        result = await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert result == {"status": "ignored", "reason": "echo of own reply"}
         mock_app.state.agent.process_event.assert_not_called()
@@ -241,7 +271,13 @@ class TestSelfChatWebhook:
         request.app = mock_app
         request.json.return_value = self._self_chat_payload("Hey Niles, test")
 
-        await whatsapp_webhook(request, token=VALID_WEBHOOK_TOKEN)
+        await whatsapp_webhook(
+            request,
+            mock_app.state.settings,
+            mock_app.state.agent,
+            mock_app.state.whatsapp_action,
+            token=VALID_WEBHOOK_TOKEN,
+        )
 
         assert _echo_guard.is_echo("SENT999")
 

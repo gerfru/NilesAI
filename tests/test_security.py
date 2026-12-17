@@ -11,12 +11,38 @@ from niles.config import Settings
 
 
 class TestChatAuth:
+    def test_http_chat_and_webhook_resolve_services_without_state(self, mock_app):
+        from niles.main import chat
+        from niles.sources.web._deps import get_agent, get_settings, get_whatsapp_action
+        from niles.sources.whatsapp import router
+
+        api = FastAPI()
+        api.add_api_route("/chat", chat, methods=["POST"])
+        api.include_router(router)
+        agent = mock_app.state.agent
+        agent.process_event.return_value = "Hallo"
+        settings = mock_app.state.settings
+        api.dependency_overrides[get_settings] = lambda: settings
+        api.dependency_overrides[get_agent] = lambda: agent
+        api.dependency_overrides[get_whatsapp_action] = lambda: AsyncMock()
+        with TestClient(api) as client:
+            body = {"message": "Test", "user_id": 7}
+            assert client.post("/chat", json=body).status_code == 401
+            assert client.post("/webhook/whatsapp", json={}).status_code == 401
+            agent.process_event.assert_not_awaited()
+            response = client.post("/chat", headers={"X-API-Key": settings.niles_api_key}, json=body)
+            assert response.json() == {"response": "Hallo"}
+            assert agent.process_event.await_args.args[0]["from"] == "web-user-7"
+            response = client.post("/webhook/whatsapp", params={"token": settings.webhook_token}, json={})
+            assert response.json()["status"] == "ignored"
+
     @pytest.fixture
     def mock_app(self):
         """Create a mock app with state."""
         app = MagicMock()
         app.state.agent = AsyncMock()
         app.state.settings = Settings(
+            _env_file=None,
             postgres_password="test",
             evolution_api_key="test",
             niles_api_key="test-niles-key",
@@ -28,11 +54,8 @@ class TestChatAuth:
 
         from niles.main import require_api_key
 
-        request = MagicMock()
-        request.app = mock_app
-
         with pytest.raises(HTTPException) as exc_info:
-            await require_api_key(request, api_key=None)
+            await require_api_key(mock_app.state.settings, api_key=None)
 
         assert exc_info.value.status_code == 401
 
@@ -41,21 +64,15 @@ class TestChatAuth:
 
         from niles.main import require_api_key
 
-        request = MagicMock()
-        request.app = mock_app
-
         with pytest.raises(HTTPException) as exc_info:
-            await require_api_key(request, api_key="wrong-key")
+            await require_api_key(mock_app.state.settings, api_key="wrong-key")
 
         assert exc_info.value.status_code == 401
 
     async def test_require_api_key_accepts_valid(self, mock_app):
         from niles.main import require_api_key
 
-        request = MagicMock()
-        request.app = mock_app
-
-        result = await require_api_key(request, api_key="test-niles-key")
+        result = await require_api_key(mock_app.state.settings, api_key="test-niles-key")
 
         assert result == "test-niles-key"
 
