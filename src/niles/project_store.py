@@ -13,6 +13,14 @@ logger = logging.getLogger(__name__)
 
 _NAME_MAX_CHARS = 120
 _INSTRUCTIONS_MAX_CHARS = 4000
+_ACTIVE_PROJECTS = """
+    SELECT p.id, p.name, p.instructions, p.is_pinned,
+           GREATEST(p.updated_at, MAX(c.updated_at)) AS updated_at,
+           COUNT(c.id) AS chat_count
+    FROM projects p
+    LEFT JOIN chats c ON c.project_id = p.id AND c.user_id = p.user_id AND c.archived_at IS NULL
+    WHERE p.user_id = $1 AND p.archived_at IS NULL
+"""
 
 
 def _as_uuid(value: str | None) -> uuid.UUID | None:
@@ -41,15 +49,7 @@ class ProjectStore:
     async def list_for_user(self, user_id: int) -> list[ProjectInfo]:
         """Return the user's active projects with their active-chat counts."""
         rows = await self.pool.fetch(
-            """
-            SELECT p.id, p.name, p.instructions, p.updated_at,
-                   COUNT(c.id) FILTER (WHERE c.archived_at IS NULL) AS chat_count
-            FROM projects p
-            LEFT JOIN chats c ON c.project_id = p.id
-            WHERE p.user_id = $1 AND p.archived_at IS NULL
-            GROUP BY p.id
-            ORDER BY p.updated_at DESC
-            """,
+            _ACTIVE_PROJECTS + " GROUP BY p.id ORDER BY p.is_pinned DESC, updated_at DESC, p.id",
             user_id,
         )
         return [_row_to_info(row) for row in rows]
@@ -72,18 +72,23 @@ class ProjectStore:
         if pid is None:
             return None
         row = await self.pool.fetchrow(
-            """
-            SELECT p.id, p.name, p.instructions, p.updated_at,
-                   COUNT(c.id) FILTER (WHERE c.archived_at IS NULL) AS chat_count
-            FROM projects p
-            LEFT JOIN chats c ON c.project_id = p.id
-            WHERE p.user_id = $1 AND p.id = $2 AND p.archived_at IS NULL
-            GROUP BY p.id
-            """,
+            _ACTIVE_PROJECTS + " AND p.id = $2 GROUP BY p.id",
             user_id,
             pid,
         )
         return _row_to_info(row) if row else None
+
+    async def set_pinned(self, user_id: int, project_id: str, pinned: bool) -> bool:
+        pid = _as_uuid(project_id)
+        if pid is None:
+            return False
+        result = await self.pool.execute(
+            "UPDATE projects SET is_pinned = $3 WHERE user_id = $1 AND id = $2 AND archived_at IS NULL",
+            user_id,
+            pid,
+            pinned,
+        )
+        return result == "UPDATE 1"
 
     async def update(self, user_id: int, project_id: str, name: str, instructions: str) -> bool:
         """Update name + instructions. Returns True if a row was updated."""
@@ -121,7 +126,9 @@ class ProjectStore:
             if result == "UPDATE 0":
                 return False
             # Keep the chats: move them back to "no project".
-            await conn.execute("UPDATE chats SET project_id = NULL WHERE project_id = $1", pid)
+            await conn.execute(
+                "UPDATE chats SET project_id = NULL WHERE project_id = $1 AND user_id = $2", pid, user_id
+            )
         return True
 
     async def instructions_for_chat(self, chat_id: str) -> str:
@@ -133,8 +140,8 @@ class ProjectStore:
             """
             SELECT p.instructions
             FROM chats c
-            JOIN projects p ON p.id = c.project_id
-            WHERE c.chat_id = $1 AND p.archived_at IS NULL
+            JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id
+            WHERE c.chat_id = $1 AND p.archived_at IS NULL AND c.archived_at IS NULL
             """,
             chat_id,
         )
@@ -148,6 +155,7 @@ def _row_to_info(row: asyncpg.Record) -> ProjectInfo:
             "id": str(row["id"]),
             "name": row["name"],
             "instructions": row["instructions"],
+            "is_pinned": row["is_pinned"],
             "chat_count": row["chat_count"] or 0,
             "updated_at": row["updated_at"],
         },

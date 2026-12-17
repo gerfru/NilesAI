@@ -6,7 +6,7 @@ import pytest
 
 import uuid
 
-from niles.chat_store import ChatStore, _as_uuid, _derive_title
+from niles.chat_store import ChatStore, ProjectUnavailable, _as_uuid, _derive_title
 
 _UID = 1
 
@@ -22,11 +22,18 @@ class TestChatStore:
 
     async def test_list_for_user_scopes_and_filters_archived(self, store, pool):
         pool.fetch.return_value = [
-            {"id": "11111111-1111-1111-1111-111111111111", "chat_id": "web-chat-a", "title": "A", "updated_at": None},
+            {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "chat_id": "web-chat-a",
+                "title": "A",
+                "updated_at": None,
+                "project_id": uuid.UUID(_PID),
+            },
         ]
         result = await store.list_for_user(_UID)
         assert len(result) == 1
         assert result[0]["chat_id"] == "web-chat-a"
+        assert result[0]["project_id"] == _PID
         assert result[0]["id"] == "11111111-1111-1111-1111-111111111111"
         sql = pool.fetch.call_args[0][0]
         assert "archived_at IS NULL" in sql
@@ -52,6 +59,7 @@ class TestChatStore:
         pool.fetchrow.return_value = {
             "id": "22222222-2222-2222-2222-222222222222",
             "chat_id": "web-chat-b",
+            "project_id": None,
             "title": "B",
             "updated_at": None,
         }
@@ -147,6 +155,31 @@ class TestChatStoreProjects:
     async def test_create_without_project_passes_none(self, store, pool):
         await store.create(1)
         assert pool.execute.call_args[0][4] is None
+
+    async def test_missing_project_never_creates_unassigned(self, store, pool):
+        with pytest.raises(ProjectUnavailable):
+            await store.create(1, project_id="invalid")
+        pool.execute.assert_not_awaited()
+        pool.execute.return_value = "INSERT 0 0"
+        with pytest.raises(ProjectUnavailable):
+            await store.create(1, project_id=_PID)
+
+    async def test_move_rejects_invalid_targets_and_conflicts(self, store, pool):
+        assert not await store.set_project(1, "chat", "invalid")
+        assert not await store.set_project(1, "chat", None, expected="invalid")
+        pool.execute.assert_not_awaited()
+        pool.execute.return_value = "UPDATE 0"
+        assert not await store.set_project(1, "chat", None, expected=_PID)
+
+    async def test_send_context(self, store, pool):
+        pool.fetchrow.side_effect = [
+            None,
+            {"project_id": None, "instructions": None},
+            {"project_id": uuid.UUID(_PID), "instructions": "Kurz"},
+        ]
+        assert await store.send_context(1, "missing") is None
+        assert await store.send_context(1, "free") == (None, "")
+        assert await store.send_context(1, "owned") == (_PID, "Kurz")
 
     async def test_set_project_move_in(self, store, pool):
         pool.execute.return_value = "UPDATE 1"

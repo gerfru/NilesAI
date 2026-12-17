@@ -16,6 +16,10 @@ _TITLE_MAX_WORDS = 6
 _TITLE_MAX_CHARS = 60
 
 
+class ProjectUnavailable(ValueError):
+    """The explicitly requested project is not active or not owned."""
+
+
 def _as_uuid(value: str | None) -> uuid.UUID | None:
     """Parse a UUID string, returning None if missing or malformed."""
     if not value:
@@ -32,6 +36,7 @@ def _row_to_chat(row: asyncpg.Record) -> ChatInfo:
         {
             "id": str(row["id"]),
             "chat_id": row["chat_id"],
+            "project_id": str(row["project_id"]) if row["project_id"] is not None else None,
             "title": row["title"],
             "updated_at": row["updated_at"],
         },
@@ -55,9 +60,9 @@ class ChatStore:
         """Return all the user's active chats, newest activity first (any project)."""
         rows = await self.pool.fetch(
             """
-            SELECT id, chat_id, title, updated_at FROM chats
+            SELECT id, chat_id, project_id, title, updated_at FROM chats
             WHERE user_id = $1 AND archived_at IS NULL
-            ORDER BY updated_at DESC
+            ORDER BY updated_at DESC, id
             """,
             user_id,
         )
@@ -67,9 +72,9 @@ class ChatStore:
         """Return the user's active chats that are not in any project."""
         rows = await self.pool.fetch(
             """
-            SELECT id, chat_id, title, updated_at FROM chats
+            SELECT id, chat_id, project_id, title, updated_at FROM chats
             WHERE user_id = $1 AND archived_at IS NULL AND project_id IS NULL
-            ORDER BY updated_at DESC
+            ORDER BY updated_at DESC, id
             """,
             user_id,
         )
@@ -82,9 +87,9 @@ class ChatStore:
             return []
         rows = await self.pool.fetch(
             """
-            SELECT id, chat_id, title, updated_at FROM chats
+            SELECT id, chat_id, project_id, title, updated_at FROM chats
             WHERE user_id = $1 AND archived_at IS NULL AND project_id = $2
-            ORDER BY updated_at DESC
+            ORDER BY updated_at DESC, id
             """,
             user_id,
             pid,
@@ -94,30 +99,74 @@ class ChatStore:
     async def create(self, user_id: int, title: str = _DEFAULT_TITLE, project_id: str | None = None) -> str:
         """Create a new chat for the user (optionally inside a project). Returns its chat_id."""
         chat_id = f"web-chat-{uuid.uuid4()}"
-        await self.pool.execute(
-            "INSERT INTO chats (user_id, chat_id, title, project_id) VALUES ($1, $2, $3, $4)",
+        pid = _as_uuid(project_id)
+        if project_id is not None and pid is None:
+            raise ProjectUnavailable
+        # FOR SHARE serializes assignment with ProjectStore.archive's UPDATE.
+        result = await self.pool.execute(
+            """
+            INSERT INTO chats (user_id, chat_id, title, project_id)
+            SELECT $1::integer, $2, $3, $4::uuid
+            WHERE $4::uuid IS NULL OR EXISTS (
+                SELECT 1 FROM projects WHERE user_id = $1 AND id = $4 AND archived_at IS NULL FOR SHARE
+            )
+            """,
             user_id,
             chat_id,
             title,
-            _as_uuid(project_id),
+            pid,
         )
+        if result == "INSERT 0 0":
+            raise ProjectUnavailable
         return chat_id
 
-    async def set_project(self, user_id: int, chat_id: str, project_id: str | None) -> bool:
-        """Move a chat into a project (or out, when project_id is None). Ownership-enforced."""
+    async def set_project(
+        self, user_id: int, chat_id: str, project_id: str | None, *, expected: str | None = None
+    ) -> bool:
+        """Compare and move. 'none' means unassigned; omitted expected supports legacy callers."""
+        pid = _as_uuid(project_id)
+        previous = _as_uuid(expected)
+        if (project_id is not None and pid is None) or (expected not in (None, "none") and previous is None):
+            return False
         result = await self.pool.execute(
-            "UPDATE chats SET project_id = $3 WHERE user_id = $1 AND chat_id = $2",
+            """
+            UPDATE chats SET project_id = $3::uuid
+            WHERE user_id = $1 AND chat_id = $2 AND archived_at IS NULL
+              AND ($4 OR project_id IS NOT DISTINCT FROM $5::uuid)
+              AND ($3::uuid IS NULL OR EXISTS (
+                  SELECT 1 FROM projects WHERE user_id = $1 AND id = $3 AND archived_at IS NULL FOR SHARE
+              ))
+            """,
             user_id,
             chat_id,
-            _as_uuid(project_id),
+            pid,
+            expected is None,
+            previous,
         )
         return result != "UPDATE 0"
+
+    async def send_context(self, user_id: int, chat_id: str) -> tuple[str | None, str] | None:
+        """Read assignment and instructions from the same database snapshot."""
+        row = await self.pool.fetchrow(
+            """
+            SELECT c.project_id, p.instructions
+            FROM chats c
+            LEFT JOIN projects p ON p.id = c.project_id AND p.user_id = c.user_id AND p.archived_at IS NULL
+            WHERE c.user_id = $1 AND c.chat_id = $2 AND c.archived_at IS NULL
+              AND (c.project_id IS NULL OR p.id IS NOT NULL)
+            """,
+            user_id,
+            chat_id,
+        )
+        if row is None:
+            return None
+        return (str(row["project_id"]) if row["project_id"] else None, row["instructions"] or "")
 
     async def get(self, user_id: int, chat_id: str) -> ChatInfo | None:
         """Return a chat if it exists, is active, and belongs to the user."""
         row = await self.pool.fetchrow(
             """
-            SELECT id, chat_id, title, updated_at FROM chats
+            SELECT id, chat_id, project_id, title, updated_at FROM chats
             WHERE user_id = $1 AND chat_id = $2 AND archived_at IS NULL
             """,
             user_id,
@@ -131,7 +180,7 @@ class ChatStore:
         """Rename a chat. Returns True if a row was updated (ownership enforced)."""
         clean = title.strip()[:_TITLE_MAX_CHARS] or _DEFAULT_TITLE
         result = await self.pool.execute(
-            "UPDATE chats SET title = $3, updated_at = NOW() WHERE user_id = $1 AND chat_id = $2",
+            "UPDATE chats SET title = $3, updated_at = NOW() WHERE user_id = $1 AND chat_id = $2 AND archived_at IS NULL",
             user_id,
             chat_id,
             clean,
@@ -168,7 +217,7 @@ class ChatStore:
         await self.pool.execute(
             """
             UPDATE chats SET title = $3
-            WHERE user_id = $1 AND chat_id = $2 AND title = $4
+            WHERE user_id = $1 AND chat_id = $2 AND title = $4 AND archived_at IS NULL
             """,
             user_id,
             chat_id,

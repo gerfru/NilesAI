@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from niles.types import AppState
+from niles.types import AppState, ChatInfo
 
 if TYPE_CHECKING:
     from niles.chat_store import ChatStore
@@ -38,16 +38,12 @@ _STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "static"
 
 
 def _asset_hash() -> str:
-    """Content hash of the versioned static assets for the cache-busting param.
-
-    Covers both style.css and app.js (the ``?v=`` param applies to both), so a
-    JS-only change also invalidates the browser cache.
-    """
+    """Content hash shared by versioned CSS and JavaScript assets."""
     import hashlib
 
     h = hashlib.sha256()
     found = False
-    for rel in ("css/style.css", "js/app.js"):
+    for rel in ("css/style.css", "js/app.js", "js/workspace.js"):
         path = _STATIC_DIR / rel
         if path.exists():
             h.update(path.read_bytes())
@@ -194,9 +190,9 @@ async def _require_auth_and_csrf(
     """
     user = _get_session_user(request)
     if user is None:
-        return None, Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
+        return None, PlainTextResponse("Bitte erneut anmelden.", status_code=401, headers={"HX-Redirect": "/ui/login"})
     if not _verify_csrf(request):
-        return None, Response(status_code=403, headers={"HX-Redirect": "/ui/login"})
+        return None, PlainTextResponse("Bitte Seite neu laden.", status_code=403, headers={"HX-Redirect": "/ui/login"})
 
     # Verify user still exists in DB and refresh is_admin from DB
     uid = user.get("uid")
@@ -205,7 +201,9 @@ async def _require_auth_and_csrf(
         db_row = await user_store.get_by_id(uid)
         if db_row is None:
             logger.warning("Stale session: user_id=%s not in users table", uid)
-            response = Response(status_code=401, headers={"HX-Redirect": "/ui/login"})
+            response = PlainTextResponse(
+                "Bitte erneut anmelden.", status_code=401, headers={"HX-Redirect": "/ui/login"}
+            )
             response.delete_cookie(SESSION_COOKIE_NAME)
             response.delete_cookie(CSRF_COOKIE_NAME)
             return None, response
@@ -272,6 +270,71 @@ async def _require_admin_page(
 def _user_chat_id(user: dict) -> str:
     """Legacy per-user web chat key (backfilled as the user's first chat in 013)."""
     return f"web-user-{user['uid']}"
+
+
+def _workspace_action(request: Request) -> bool:
+    return request.headers.get("x-workspace") == "1"
+
+
+def _mutation_response(request: Request, redirect: str, **headers: str) -> Response:
+    if _workspace_action(request):
+        return Response(status_code=204, headers=headers)
+    return HTMLResponse("", headers={"HX-Redirect": redirect})
+
+
+async def _workspace_context(
+    request: Request,
+    user: dict,
+    *,
+    active_chat: str = "",
+    project_id: str = "",
+    channel: str = "web",
+    readonly: bool = False,
+    select_default: bool = False,
+) -> dict[str, Any]:
+    state = _state(request)
+    uid = user["uid"]
+    projects = await state.project_store.list_for_user(uid)
+    chats = await state.chat_store.list_for_user(uid)
+    if select_default and not active_chat and not readonly:
+        if not chats:
+            created = await state.chat_store.create(uid)
+            first = await state.chat_store.get(uid, created)
+            if first:
+                chats.append(first)
+        if chats:
+            active_chat = chats[0]["chat_id"]
+
+    groups: dict[str, list[ChatInfo]] = {p["id"]: [] for p in projects}
+    groups[""] = []
+    current_chat = None
+    for chat in chats:
+        key = chat["project_id"] or ""
+        if key not in groups:
+            continue
+        groups[key].append(chat)
+        if chat["chat_id"] == active_chat:
+            current_chat = chat
+            project_id = key
+    settings = state.settings
+    channels = [("web", "Web-Chat")]
+    if settings.signal_api_url and settings.signal_phone_number:
+        channels.append(("signal", "Signal"))
+    return {
+        "user": user,
+        "projects": projects,
+        "chats": [c for c in chats if (c["project_id"] or "") in groups],
+        "groups": groups,
+        "active_chat": active_chat,
+        "current_chat": current_chat,
+        "project": next((p for p in projects if p["id"] == project_id), None),
+        "channel": channel,
+        "readonly": readonly,
+        "available_channels": channels,
+        "vikunja_url": settings.vikunja_public_url or "",
+        "feature_search": settings.feature_search,
+        "feature_notion": settings.feature_notion and bool(getattr(state, "notion_retriever", None)),
+    }
 
 
 async def _resolve_active_chat(chat_store: "ChatStore", user: dict, chat_param: str | None) -> str:
