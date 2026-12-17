@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block layout %}
+<div class="workspace flex h-dvh overflow-hidden" data-start="{{ project.id if project_start else '' }}">
+    <div class="chat-sidebar-backdrop" data-sidebar-backdrop aria-hidden="true"></div>
+    <aside id="chat-sidebar" class="chat-sidebar flex flex-col shrink-0 p-3 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-700" aria-label="Arbeitsbereich">
+        <div class="ws-row">
+            <a class="flex-1 font-bold text-lg" href="/ui/chat">Niles AI</a>
+            <button data-sidebar-close class="md:hidden" aria-label="Navigation schließen">×</button>
+        </div>
+        <button class="ws-primary my-2" hx-post="/ui/api/chats" aria-label="Neuer Chat ohne Projekt">＋ Neuer Chat</button>
+        <button data-search class="ws-link text-left flex justify-between">Suchen <kbd>⌘/Strg K</kbd></button>
+        {% include "fragments/chat_list.html" %}
+        <div class="border-t border-zinc-200 dark:border-zinc-700 pt-1">
+            <div class="flex flex-wrap">
+                {% if vikunja_url %}<a class="ws-link" href="{{ vikunja_url }}" target="_blank" rel="noopener">Aufgaben ↗</a>{% endif %}
+                {% for key, label in available_channels if key == 'signal' %}
+                <a class="ws-link" href="/ui/chat?channel=signal">Signal</a>
+                {% endfor %}
+            </div>
+            <div class="ws-row">
+                <a class="truncate flex-1" href="/ui/settings" aria-label="Einstellungen für {{ user.display_name }}">⚙ {{ user.display_name or 'Einstellungen' }}</a>
+                <button data-theme-toggle aria-label="Farbschema wechseln">◑</button>
+                <button hx-post="/ui/logout" hx-swap="none">Abmelden</button>
+            </div>
+            <div class="flex justify-between text-xs px-2">
+                <a href="/ui/legal">Rechtliches</a>
+                <a href="/ui/legal#8-ai-disclosure-eu-ai-act-52">KI-gesteuert</a>
+                <a href="https://github.com/gerfru/NilesAI" target="_blank" rel="noopener">Quellcode</a>
+            </div>
+        </div>
+    </aside>
+    <main id="main-content" class="min-w-0 flex-1 flex flex-col">
+        <header class="flex items-center p-2 border-b border-zinc-200 dark:border-zinc-700">
+            <button data-sidebar-toggle aria-controls="chat-sidebar" aria-expanded="true" aria-label="Navigation umschalten" class="ws-icon">☰</button>
+            <div id="ws-heading" data-refresh class="ws-row flex-1 min-w-0" data-current="{{ active_chat }}">
+                {% if readonly %}
+                    <a href="/ui/chat">Web-Chat</a> / <h1>{{ 'Signal' if channel == 'signal' else 'WhatsApp' }}</h1>
+                {% elif project_start %}
+                    <a class="shrink-0" href="/ui/projects">Projekte</a> /
+                    <h1 class="truncate flex-1 font-semibold">{{ project.name }}</h1>
+                    <button data-project-menu="{{ project.id }}" aria-label="Projektaktionen">···</button>
+                {% elif active_page == 'projects' %}
+                    <h1 class="font-semibold">Alle Projekte</h1>
+                {% else %}
+                    {% if project %}<a class="truncate max-w-[45%]" href="/ui/projects/{{ project.id }}">{{ project.name }}</a> /{% endif %}
+                    <h1 class="flex-1 truncate font-medium">{{ current_chat.title if current_chat else 'Chat' }}</h1>
+                    {% if current_chat %}<button data-chat-menu="{{ active_chat }}" aria-label="Chataktionen">···</button>{% endif %}
+                {% endif %}
+            </div>
+        </header>
+        <div class="ws-body {% if active_page == 'projects' or project_start %}ws-projects{% endif %}">
+            {% block workspace %}{% endblock %}
+        </div>
+    </main>
+</div>
+<div id="ws-status" role="status" hidden><span></span> <button class="underline" data-undo hidden>Rückgängig</button>
+    <button class="ws-icon" aria-label="Hinweis schließen" data-dismiss>×</button>
+</div>
+{% include "fragments/workspace_dialogs.html" %}
+{% endblock %}
+{% block scripts %}<script nonce="{{ csp_nonce }}" src="/static/js/workspace.js?v={{ v }}"></script>{% endblock %}

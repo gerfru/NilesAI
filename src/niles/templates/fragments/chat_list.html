@@ -1,11 +1,37 @@
-{# Sidebar chat list. Expects `chats` (list[ChatInfo]) + `active_chat`. #}
-<ul id="chat-list" class="flex flex-col gap-0.5">
-    {% for chat in chats %}
-    {% include "fragments/chat_item.html" %}
+<nav id="chat-list" aria-label="Projekte und Chats" class="flex-1 overflow-y-auto thin-scrollbar" data-refresh>
+    <div class="ws-row">
+        <h2 class="ws-label flex-1">Projekte</h2>
+        <button data-create aria-label="Projekt anlegen">＋</button>
+    </div>
+    {% for p in projects %}
+    <div class="ws-row" data-drop="{{ p.id }}" {% if project and project.id == p.id %}data-active{% endif %}>
+        <button aria-controls="group-{{ p.id }}" aria-label="Chats in {{ p.name }}"
+                aria-expanded="{{ 'true' if project and project.id == p.id else 'false' }}" data-expand>›</button>
+        <a class="truncate flex-1" href="/ui/projects/{{ p.id }}" data-project-link
+           {% if project_start and project.id == p.id %}aria-current="page"{% endif %}>{{ p.name }}</a>
+        {% if p.is_pinned %}<span aria-label="Angeheftet" role="img" title="Angeheftet">★</span>{% endif %}
+        <button data-project-menu="{{ p.id }}" aria-label="Aktionen für Projekt {{ p.name }}" aria-haspopup="dialog">···</button>
+        <template data-instructions>{{ p.instructions }}</template>
+    </div>
+    <div id="group-{{ p.id }}" class="ml-5 border-l border-zinc-300 dark:border-zinc-700 pl-1"
+         {% if not project or project.id != p.id %}hidden{% endif %}>
+        <a class="ws-link" href="/ui/projects/{{ p.id }}#chat-input">＋ Neuer Projektchat</a>
+        <ul>
+        {% for chat in groups.get(p.id, []) %}
+            {% include "fragments/chat_item.html" %}
+        {% endfor %}
+        </ul>
+    </div>
     {% else %}
-    <li class="px-3 py-6 text-center">
-        <p class="text-sm text-zinc-500 dark:text-zinc-400">Noch keine Chats</p>
-        <p class="mt-1 text-xs text-zinc-400 dark:text-zinc-500">Starte oben einen neuen Chat.</p>
-    </li>
+    <button class="ws-link" data-create>Erstes Projekt anlegen</button>
     {% endfor %}
-</ul>
+    <a class="ws-link" href="/ui/projects" {% if active_page == 'projects' and not project %}aria-current="page"{% endif %}>Alle Projekte →</a>
+    <h2 class="ws-label mt-4" data-drop="">Chats ohne Projekt</h2>
+    <ul>
+    {% for chat in groups.get('', []) %}
+        {% include "fragments/chat_item.html" %}
+    {% else %}
+        <li class="px-2 text-sm">Noch keine freien Chats. Starte oben einen neuen Chat.</li>
+    {% endfor %}
+    </ul>
+</nav>

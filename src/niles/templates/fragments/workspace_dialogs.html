@@ -1,0 +1,46 @@
+<dialog id="actions" aria-labelledby="action-title">
+    <button class="float-right ws-icon" data-close aria-label="Schließen">×</button>
+    <h2 id="action-title"></h2>
+    <div id="chat-actions">
+        <button class="ws-link" data-rename>Umbenennen</button>
+        <button class="ws-link" data-move>In Projekt verschieben</button>
+        <button class="ws-link" data-remove>Aus Projekt entfernen</button>
+    </div>
+    <div id="project-actions">
+        <button class="ws-link" data-edit>Projekteinstellungen</button>
+        <button class="ws-link" data-pin></button>
+    </div>
+    <button class="ws-link text-red-600 dark:text-red-400" data-archive>Archivieren</button>
+</dialog>
+<dialog id="project-dialog" aria-labelledby="project-label">
+    <form>
+        <h2 id="project-label"></h2>
+        <label>Projektname<input class="ws-field w-full" name="name" required maxlength="120" autofocus></label>
+        <label>Projektanweisungen (optional)
+            <textarea class="ws-field w-full" name="instructions" rows="5" maxlength="4000" aria-describedby="instruction-help"></textarea>
+        </label>
+        <p id="instruction-help">Gelten für künftige Antworten in allen Chats dieses Projekts. Andere Chatverläufe werden dadurch nicht geteilt.</p>
+        <div class="flex gap-3 justify-end mt-4">
+            <button type="button" data-close>Abbrechen</button>
+            <button class="ws-primary" type="submit">Speichern</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="rename-dialog" aria-labelledby="rename-label">
+    <form>
+        <h2 id="rename-label">Chat umbenennen</h2>
+        <label>Chattitel<input name="title" class="ws-field w-full" required maxlength="60" autofocus></label>
+        <div class="flex gap-3 justify-end mt-4">
+            <button type="button" data-close>Abbrechen</button>
+            <button class="ws-primary" type="submit">Speichern</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="picker" aria-labelledby="picker-label">
+    <button class="float-right ws-icon" data-close aria-label="Schließen">×</button>
+    <h2 id="picker-label"></h2>
+    <input type="search" class="ws-field w-full" aria-label="Titel durchsuchen" placeholder="Nach Titel suchen" data-filter="matches" autofocus>
+    <ul id="matches"></ul>
+    <p hidden role="status">Keine Treffer. Ändere den Suchbegriff.</p>
+    <button data-create class="ws-link">＋ Neues Projekt</button>
+</dialog>

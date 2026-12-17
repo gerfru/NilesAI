@@ -49,7 +49,7 @@
     @media (min-width: 768px) {
         .chat-sidebar {
             position: static;
-            width: 15rem;
+            width: 17rem;
             max-width: none;
             transform: none;
             transition: none;
@@ -61,6 +61,51 @@
         .chat-sidebar-backdrop {
             display: none !important;
         }
+    }
+}
+
+@layer components {
+    .ws-body {
+        @apply w-full mx-auto min-h-0 flex-1 flex flex-col px-3 pb-3 sm:px-6 overflow-y-auto;
+        max-width: 52rem;
+    }
+    .ws-projects { max-width: 59rem; }
+    .ws-body > :not(#chat-messages) { flex-shrink: 0; }
+    .workspace a, .ws-link { @apply no-underline; }
+    .workspace button, dialog button { @apply cursor-pointer; }
+    .ws-row { @apply flex items-center gap-1 text-sm rounded-lg; }
+    .ws-row > a, .ws-link, .ws-label, .ws-hint {
+        @apply block px-2 py-2 text-sm rounded-lg text-left;
+        overflow-wrap: anywhere;
+    }
+    .ws-label, .ws-hint {
+        @apply text-xs text-zinc-600 dark:text-zinc-300;
+    }
+    .ws-label { @apply font-semibold uppercase tracking-wide; }
+    .ws-icon, .ws-row button { @apply min-w-9 min-h-9 rounded-lg px-1 shrink-0; }
+    .ws-link:hover, .ws-row:hover, .ws-icon:hover, .ws-row button:hover, .ws-hint:hover {
+        @apply bg-zinc-100 dark:bg-zinc-800;
+    }
+    .ws-row[data-active], .ws-link[aria-current], [data-drop].drop-target {
+        @apply bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200 font-medium;
+    }
+    [data-drop].drop-target { @apply ring-2 ring-inset ring-blue-500; }
+    [data-expand][aria-expanded="true"] { transform: rotate(90deg); }
+    .ws-primary { @apply rounded-lg bg-blue-600 text-white px-3 py-2 text-sm font-medium hover:bg-blue-700; }
+    .ws-field { @apply min-w-0 border border-zinc-300 dark:border-zinc-600 rounded-lg p-2 bg-white dark:bg-zinc-800; }
+    .workspace :focus-visible, dialog :focus-visible { @apply outline outline-2 outline-offset-[-2px] outline-blue-500; }
+    dialog { @apply rounded-xl shadow-xl bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-5 text-sm m-auto; width: min(28rem, 94vw); max-height: 90dvh; }
+    dialog::backdrop { background: rgb(0 0 0 / .45); }
+    dialog h2 { @apply font-semibold text-lg mb-3 break-words; }
+    dialog .ws-link, dialog label { @apply block w-full; }
+    dialog label { @apply mt-3; }
+    dialog label .ws-field { @apply mt-1; }
+    #ws-status { @apply fixed z-[70] top-16 left-1/2 -translate-x-1/2 w-max max-w-[94vw] rounded-xl px-3 py-1 text-sm shadow-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900; overflow-wrap: anywhere; }
+    #send-error, dialog [role="alert"] { @apply text-red-700 dark:text-red-300 text-sm; }
+    @media (pointer: coarse), (max-width: 767px) {
+        .ws-row button, .ws-icon, .ws-link, .ws-primary, dialog button { min-width: 44px; min-height: 44px; }
+        .ws-row > a { @apply py-3; }
+        .ws-field { font-size: 1rem; }
     }
 }
 
