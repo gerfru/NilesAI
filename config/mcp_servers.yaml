@@ -1,5 +1,5 @@
 # MCP Server Configuration
-# Tools from configured servers are automatically available to the agent.
+# Only explicitly classified tools are available. Review server code before enabling.
 # Built-in tools (contacts, whatsapp, memory) are always active.
 #
 # Format:
@@ -7,6 +7,9 @@
 #     <name>:
 #       command: <executable>
 #       args: [<arg1>, <arg2>, ...]
+#       tools:                        # exact, unprefixed names; omitted = deny
+#         list_items: read
+#         create_item: write          # requires chat confirmation
 #       enabled: "${FEATURE_FLAG}"    # optional, default "true"
 #       env:                          # optional
 #         KEY: "${ENV_VAR}"           # ${VAR} expands from environment
@@ -15,6 +18,9 @@ servers:
   weather:
     command: python
     args: ["-m", "niles.mcp.weather"]
+    tools:
+      get_current_weather: read
+      get_forecast: read
     env:
       WEATHER_LATITUDE: "${WEATHER_LATITUDE}"
       WEATHER_LONGITUDE: "${WEATHER_LONGITUDE}"
@@ -24,6 +30,8 @@ servers:
   search:
     command: python
     args: ["-m", "niles.mcp.search"]
+    tools:
+      web_search: read
     enabled: "${FEATURE_SEARCH}"
     env:
       BRAVE_SEARCH_API_KEY: "${BRAVE_SEARCH_API_KEY}"
@@ -32,6 +40,8 @@ servers:
   fetch:
     command: python
     args: ["-m", "niles.mcp.fetch"]
+    tools:
+      fetch_url: read
     env:
       FETCH_MAX_CHARS: "8000"
       FETCH_TIMEOUT: "15"

@@ -31,6 +31,11 @@ _SENSITIVE_KEYS = frozenset(
         "contact",
         "query",
         "email",
+        "confirm",
+        "choose_phone",
+        "key",
+        "value",
+        "project",
     }
 )
 

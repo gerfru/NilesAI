@@ -65,7 +65,7 @@
     }
 
     function dates() {
-        document.querySelectorAll("time[datetime]").forEach(el => el.textContent = formatISOToLocal(el.dateTime));
+        document.querySelectorAll('time[datetime*="T"]').forEach(el => el.textContent = formatISOToLocal(el.dateTime));
     }
 
     async function load(url) {

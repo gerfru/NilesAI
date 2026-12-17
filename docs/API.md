@@ -88,7 +88,7 @@ If `NILES_API_KEY` or `SESSION_SECRET` is not set, Niles generates a new key on 
 
 ### GET /
 
-Redirects to the web UI (`/ui/chat`) with HTTP 303.
+Redirects to the web UI (`/ui/today`) with HTTP 303.
 
 ### GET /health
 
@@ -251,6 +251,10 @@ Deletes session, CSRF, and OAuth state cookies. POST (not GET) to prevent logout
 - **htmx requests:** Returns `HX-Redirect: /ui/login` header
 - **Regular requests:** HTTP 303 redirect
 
+### GET /ui/today
+
+Authenticated landing page. `GET /ui/api/today/calendar` and `GET /ui/api/today/tasks` independently return user-scoped HTML fragments with pagination (`page`, starting at 1), availability and retry states. These routes are read-only.
+
 ### GET /ui/chat
 
 Chat page with per-user conversation history. Shows the last 20 messages (paginated).
@@ -275,7 +279,7 @@ Sends a chat message and streams the response via SSE (Server-Sent Events). Expe
 2. SSE stream delivers events:
    - `{"type": "status", "text": "find_contact..."}` -- Tool call running
    - `{"type": "chunk", "text": "partial text"}` -- Response text (word by word)
-   - `{"type": "done"}` -- Stream ended
+   - `{"type": "done"}` -- Stream ended. Saved web answers may include `sources`, an array of `{kind, title, url}` (`web` or `notion`). An empty array means no reliable metadata was available. Missing metadata is not reconstructed for legacy messages. References are not claim-level verification.
 3. Markdown is rendered client-side after completion (marked.js + DOMPurify)
 
 **Validation:** Messages over 2000 characters are rejected with HTTP 400.
@@ -485,16 +489,17 @@ Sends a WhatsApp message. Accepts phone numbers or contact names (resolved autom
 | `to` | string | Yes | Phone number (e.g., `"436601234567"`) or contact name |
 | `text` | string | Yes | Message text |
 
-**Return (success):**
+**Tool response (confirmation required, including self-messages):**
 
 ```json
-{"status": "sent", "to": "436601234567"}
+{"confirm": "Soll ich diese Nachricht senden?\nAn: 436601234567\nText: Hello\n\nAntworte mit ja oder nein."}
 ```
 
 **Notes:**
 
 - If `to` is not a number, `find_contact` is executed first
-- **Multi-phone:** If the contact has multiple numbers, the user is asked for a selection (numbered list, 5 min TTL). This selection bypasses the LLM completely (bypass flow).
+- **Multi-phone:** If the contact has multiple numbers, the user is asked for a selection (numbered list, 5 min TTL), followed by confirmation.
+- Confirm with `ja` or cancel with `nein`. Confirmation expires after five minutes and is consumed once; the sending policy is checked again before sending.
 - Phone numbers are automatically converted to JID format (`@s.whatsapp.net`)
 - **Per-user instance:** For web UI users, the per-user WhatsApp instance is used (fallback: global instance)
 - Timeout: 30 seconds
@@ -544,10 +549,10 @@ Sends a Signal message. Accepts phone numbers or contact names (resolved automat
 | `to` | string | Yes | Phone number (e.g., `"+436601234567"`) or contact name |
 | `text` | string | Yes | Message text |
 
-**Return (success):**
+**Tool response (confirmation required, including self-messages):**
 
 ```json
-{"status": "sent", "to": "+436601234567"}
+{"confirm": "Soll ich diese Signal-Nachricht senden?\nAn: +436601234567\nText: Hello\n\nAntworte mit ja oder nein."}
 ```
 
 **Notes:**
@@ -555,6 +560,7 @@ Sends a Signal message. Accepts phone numbers or contact names (resolved automat
 - If `to` is not a number, `find_contact` is executed first
 - Phone numbers use `+` prefix (Signal convention, e.g., `+436601234567`)
 - Sending to contacts other than self requires `feature_signal_send_others=true`
+- Confirm with `ja` or cancel with `nein`; confirmation expires after five minutes and the sending policy is checked again.
 - Timeout: 30 seconds
 
 ---
@@ -592,7 +598,7 @@ Reads a contact's Signal message history from the local PostgreSQL store.
 
 ### remember
 
-Stores a fact permanently in the key-value memory. UPSERT semantics: existing keys are overwritten.
+Requests confirmation before storing a fact in the key-value memory. Existing and new values are shown; if the stored value changes before confirmation, the update is cancelled.
 
 **Parameters:**
 
@@ -604,7 +610,7 @@ Stores a fact permanently in the key-value memory. UPSERT semantics: existing ke
 **Return:**
 
 ```json
-{"status": "saved", "key": "dentist_appointment"}
+{"confirm": "Soll ich das speichern?\nSchlüssel: dentist_appointment\nNeu: Tomorrow at 10 AM\n\nAntworte mit ja oder nein."}
 ```
 
 ---
@@ -723,16 +729,18 @@ Creates a new task in Vikunja. Only available when the user has Vikunja credenti
 | `priority` | integer | No | Priority: 0=none, 1=low, 2=medium, 3=high, 4=urgent. Default: 0. |
 | `project` | string | No | Project name. Empty = default project. |
 
-**Return (success):**
+**Tool response (confirmation required):**
 
 ```json
-{"created": true, "id": 20, "title": "Call dentist", "project_id": 1}
+{"confirm": "Soll ich diese Aufgabe erstellen?\nAufgabe: Call dentist\n\nAntworte mit ja oder nein."}
 ```
 
-**Return (error):**
+The task is created only after `ja`; `nein` cancels it. The confirmation expires after five minutes and credentials are checked again.
+
+**Tool response (error):**
 
 ```json
-{"error": "Project 'Nonexistent' not found"}
+{"error": "Aufgaben nicht konfiguriert. Bitte Vikunja-Token in den Einstellungen hinterlegen."}
 ```
 
 ---
@@ -771,7 +779,7 @@ The user must reply with `ja`/`yes`/`ok` to confirm or `nein`/`no`/`abbrechen` t
 
 ## MCP Tools (Auto-Discovered)
 
-In addition to the built-in tools above, the agent can use tools from MCP servers. These are automatically discovered on startup from `config/mcp_servers.yaml`.
+Discovery on startup exposes only exact tool names explicitly classified in `config/mcp_servers.yaml`. `read` tools run directly; `write` tools require a one-use confirmation from the same chat and owner. Missing or unknown classifications are denied. See [deployment instructions](Deployment.md).
 
 ### mcp__fetch__fetch_url
 

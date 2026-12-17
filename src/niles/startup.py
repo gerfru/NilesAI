@@ -506,6 +506,7 @@ async def setup_mcp_and_actions(
         signal_store=signal_store,
         user_store=stores["user_store"],
         http_client=http_clients.general,
+        chat_store=stores["chat_store"],
     )
 
     return {

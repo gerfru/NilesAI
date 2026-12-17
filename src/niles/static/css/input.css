@@ -2,18 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Notion toggle (aria-pressed driven) — active = solid colour + white icon */
-@layer components {
-    [data-notion-toggle][aria-pressed="true"],
-    .dark [data-notion-toggle][aria-pressed="true"] {
-        @apply text-white bg-purple-500;
-    }
-    [data-notion-toggle][aria-pressed="true"]:hover,
-    .dark [data-notion-toggle][aria-pressed="true"]:hover {
-        @apply text-white bg-purple-600;
-    }
-}
-
 /* Chat sidebar: slide-in overlay drawer on mobile, inline collapsible panel on md+ */
 @layer components {
     .chat-sidebar {
@@ -22,7 +10,7 @@
         bottom: 0;
         left: 0;
         z-index: 60;
-        width: 17rem;
+        width: 15.5rem;
         max-width: 85vw;
         transform: translateX(-100%);
         transition: transform 0.25s ease;
@@ -67,7 +55,7 @@
 @layer components {
     .ws-body {
         @apply w-full mx-auto min-h-0 flex-1 flex flex-col px-3 pb-3 sm:px-6 overflow-y-auto;
-        max-width: 52rem;
+        max-width: 54rem;
     }
     .ws-projects { max-width: 59rem; }
     .ws-body > :not(#chat-messages) { flex-shrink: 0; }
@@ -81,19 +69,19 @@
     .ws-label, .ws-hint {
         @apply text-xs text-zinc-600 dark:text-zinc-300;
     }
-    .ws-label { @apply font-semibold uppercase tracking-wide; }
+    .ws-label { @apply font-medium tracking-wide; }
     .ws-icon, .ws-row button { @apply min-w-9 min-h-9 rounded-lg px-1 shrink-0; }
     .ws-link:hover, .ws-row:hover, .ws-icon:hover, .ws-row button:hover, .ws-hint:hover {
         @apply bg-zinc-100 dark:bg-zinc-800;
     }
     .ws-row[data-active], .ws-link[aria-current], [data-drop].drop-target {
-        @apply bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200 font-medium;
+        @apply bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 font-medium;
     }
-    [data-drop].drop-target { @apply ring-2 ring-inset ring-blue-500; }
+    [data-drop].drop-target { @apply ring-2 ring-inset ring-indigo-500; }
     [data-expand][aria-expanded="true"] { transform: rotate(90deg); }
-    .ws-primary { @apply rounded-lg bg-blue-600 text-white px-3 py-2 text-sm font-medium hover:bg-blue-700; }
+    .ws-primary { @apply rounded-lg px-3 py-2 text-sm font-medium; }
     .ws-field { @apply min-w-0 border border-zinc-300 dark:border-zinc-600 rounded-lg p-2 bg-white dark:bg-zinc-800; }
-    .workspace :focus-visible, dialog :focus-visible { @apply outline outline-2 outline-offset-[-2px] outline-blue-500; }
+    .niles-shell :focus-visible { @apply outline outline-2 outline-offset-[-2px] outline-indigo-500; }
     dialog { @apply rounded-xl shadow-xl bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-5 text-sm m-auto; width: min(28rem, 94vw); max-height: 90dvh; }
     dialog::backdrop { background: rgb(0 0 0 / .45); }
     dialog h2 { @apply font-semibold text-lg mb-3 break-words; }
@@ -122,7 +110,7 @@
                transition-colors duration-200;
     }
     .toggle-switch input:checked + .toggle-track {
-        @apply bg-blue-600;
+        @apply bg-indigo-600;
     }
     .toggle-switch .toggle-track::after {
         content: "";
@@ -178,6 +166,9 @@
 /* Chat textarea auto-grow (CSP-safe: CSS grid mirror, no inline styles) */
 .chat-input-grow {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    max-height: min(10rem, 30dvh);
+    overflow: hidden;
 }
 .chat-input-grow > textarea,
 .chat-input-grow > [data-autogrow-mirror] {
@@ -188,9 +179,10 @@
 }
 .chat-input-grow > textarea {
     min-height: 2.5rem;
-    max-height: 10rem;
+    max-height: min(10rem, 30dvh);
     overflow-y: auto;
 }
+.chat-input-grow > textarea::placeholder { color: var(--niles-muted); }
 
 /* Thin scrollbar */
 .thin-scrollbar {
@@ -206,12 +198,15 @@
 }
 
 /* Markdown content inside assistant bubbles */
-.markdown p:last-child {
-    @apply mb-0;
+.markdown[data-rendered] {
+    white-space: normal;
 }
 
+.markdown > * + *, .markdown li > p + p { margin-top: .65em; }
+.markdown li + li, .markdown li > :is(ul, ol) { margin-top: .25em; }
+
 .markdown pre {
-    @apply my-2 p-2 rounded-lg overflow-x-auto bg-zinc-800 text-zinc-100;
+    @apply p-2 rounded-lg overflow-x-auto bg-zinc-800 text-zinc-100;
 }
 
 .markdown code {
@@ -219,7 +214,7 @@
 }
 
 .markdown ul, .markdown ol {
-    @apply ml-4 mb-2;
+    padding-inline-start: 1.5em;
 }
 
 .markdown ul {
@@ -235,7 +230,9 @@
 }
 
 .markdown a {
-    @apply text-blue-500 underline;
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: .15em;
 }
 
 .markdown blockquote {
@@ -244,4 +241,223 @@
 
 .markdown h1, .markdown h2, .markdown h3 {
     @apply font-bold mt-2 mb-1;
+}
+
+:root {
+    --niles-canvas: #fcfcfd;
+    --niles-sidebar: #f3f4f6;
+    --niles-surface: #fff;
+    --niles-border: #dfe1e6;
+    --niles-ink: #22242b;
+    --niles-muted: #5d626f;
+    --niles-hover: #e9eaee;
+    --niles-accent: #4945c5;
+    --niles-accent-soft: #e6e7fc;
+}
+.dark {
+    color-scheme: dark;
+    --niles-canvas: #191a1e;
+    --niles-sidebar: #141519;
+    --niles-surface: #222329;
+    --niles-border: #393b44;
+    --niles-ink: #f0f1f4;
+    --niles-muted: #b3b6c1;
+    --niles-hover: #2d2f36;
+    --niles-accent: #c1c3ff;
+    --niles-accent-soft: #34345c;
+}
+.niles-shell {
+    background: var(--niles-canvas);
+    color: var(--niles-ink);
+}
+.workspace { background: var(--niles-canvas); }
+.workspace .chat-sidebar {
+    background: var(--niles-sidebar);
+    border-color: var(--niles-border);
+}
+.ws-brand { margin-bottom: .5rem; }
+.ws-brand > a {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    letter-spacing: -.025em;
+}
+.ws-brand-mark {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: .6rem;
+    background: var(--niles-ink);
+    color: var(--niles-canvas);
+    font-size: 1.15rem;
+}
+.ws-brand-subtitle { color: var(--niles-muted); font-weight: 400; }
+.workspace .ws-header { border-color: var(--niles-border); }
+.ws-primary, .chat-composer button[type="submit"] {
+    background: var(--niles-ink);
+    color: var(--niles-canvas);
+}
+.ws-primary:hover, .chat-composer button[type="submit"]:hover { opacity: .85; }
+.workspace .ws-label, .workspace .ws-hint { color: var(--niles-muted); }
+.workspace .ws-row > a, .workspace .ws-link { font-size: .875rem; }
+.workspace .ws-brand > a { font-size: 1rem; }
+.ws-header h1 { padding-inline: .5rem; }
+.workspace .ws-header .ws-row:hover { background: transparent; }
+.workspace .ws-row[data-active], .workspace .ws-link[aria-current] {
+    background: var(--niles-accent-soft);
+    color: var(--niles-accent);
+}
+.workspace .ws-row:hover, .workspace .ws-link:hover,
+.workspace .ws-icon:hover, .workspace .ws-row button:hover,
+.workspace .ws-hint:hover { background: var(--niles-hover); }
+.niles-shell :focus-visible {
+    outline-color: var(--niles-accent);
+}
+.toggle-switch input:focus-visible + .toggle-track,
+.peer:focus-visible + div { outline: 2px solid var(--niles-accent); outline-offset: 2px; }
+.chat-empty { color: var(--niles-muted); }
+.chat-empty-title {
+    color: var(--niles-ink);
+    font-weight: 600;
+    font-size: clamp(1.7rem, 4vw, 2.4rem);
+    letter-spacing: -.025em;
+    line-height: 1.15;
+}
+.chat-empty-description { margin-top: .75rem; font-size: .95rem; }
+.chat-composer {
+    border-color: var(--niles-border);
+    background: var(--niles-surface);
+    box-shadow: 0 3px 14px rgb(34 42 35 / .05);
+}
+.chat-composer:focus-within { outline: 2px solid var(--niles-accent); }
+.chat-composer:has(textarea:focus-visible) textarea { outline: none; }
+.chat-composer button[type="submit"]:focus-visible { outline-color: var(--niles-canvas); outline-offset: -4px; }
+.chat-tools button[type="button"] {
+    width: auto;
+    padding-inline: .625rem;
+    gap: .35rem;
+    font-size: .8125rem;
+    font-weight: 500;
+    color: var(--niles-muted);
+    border-radius: .625rem;
+}
+.chat-tools button[type="button"]:hover { background: var(--niles-hover); }
+.chat-composer [data-search-toggle][aria-pressed="true"],
+.chat-composer [data-notion-toggle][aria-pressed="true"] {
+    background: var(--niles-accent-soft);
+    color: var(--niles-accent);
+}
+.chat-composer [data-search-toggle][aria-pressed="true"]:hover,
+.chat-composer [data-notion-toggle][aria-pressed="true"]:hover {
+    box-shadow: inset 0 0 0 1px var(--niles-accent);
+}
+.chat-capabilities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem 1rem;
+    padding: .5rem .5rem 0;
+    color: var(--niles-muted);
+    font-size: .75rem;
+    line-height: 1.4;
+}
+.chat-user-content { background: var(--niles-hover); }
+.chat-message-width { max-width: min(85%, 48rem); min-width: 0; }
+.chat-timestamp { color: var(--niles-muted); font-size: .75rem; }
+.chat-assistant-content {
+    color: var(--niles-ink);
+    font-size: 1.0625rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.chat-assistant-content > :is(p, blockquote) { max-width: 70ch; }
+.chat-assistant-content table { display: block; overflow-x: auto; text-align: left; }
+.chat-assistant-content :is(th, td) { padding: .45rem .75rem; border-bottom: 1px solid var(--niles-border); }
+.chat-sources { margin-top: .875rem; color: var(--niles-muted); font-size: .875rem; overflow-wrap: anywhere; }
+.chat-sources a { text-decoration: underline; text-underline-offset: .15em; }
+.niles-navigation {
+    background: var(--niles-sidebar);
+    border-color: var(--niles-border);
+    backdrop-filter: none;
+}
+.niles-content > div.bg-white, .login-panel, .project-tile {
+    background: var(--niles-surface);
+    border-color: var(--niles-border);
+}
+.login-eyebrow, .projects-eyebrow {
+    color: var(--niles-muted);
+    font-size: .7rem;
+    font-weight: 700;
+    letter-spacing: .14em;
+}
+.login-eyebrow { text-align: center; }
+.login-title {
+    margin-top: .75rem;
+    color: var(--niles-ink);
+    font-weight: 600;
+    font-size: 2rem;
+    line-height: 1.15;
+    text-align: center;
+}
+.login-intro {
+    margin: .75rem 0 1.75rem;
+    color: var(--niles-muted);
+    font-size: .875rem;
+    text-align: center;
+}
+.login-panel a[href="/ui/login/google"], .login-panel button[type="submit"] {
+    background: var(--niles-ink);
+    color: var(--niles-canvas);
+}
+.login-panel a[href="/ui/login/google"]:hover, .login-panel button[type="submit"]:hover {
+    opacity: .85;
+}
+.projects-intro { margin-top: 1.5rem; color: var(--niles-muted); }
+.projects-intro > p + p { margin-top: .5rem; }
+.project-tile { transition: border-color .15s ease; }
+.project-tile:hover { border-color: var(--niles-muted); }
+.today-overview { padding: clamp(2rem, 6vw, 4.5rem) 0; }
+.today-date {
+    color: var(--niles-muted);
+    font-size: .75rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+}
+.today-overview h2 {
+    margin-top: .75rem;
+    font-weight: 600;
+    font-size: clamp(2rem, 4vw, 3rem);
+    letter-spacing: -.03em;
+    line-height: 1.15;
+}
+.today-intro { margin-top: .75rem; color: var(--niles-muted); }
+.today-sections {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 2rem;
+    margin-top: 3rem;
+}
+.today-sections section { min-width: 0; border-top: 1px solid var(--niles-border); }
+.today-sections h3 { margin: 1rem 0; font-size: 1.125rem; font-weight: 600; }
+.today-sections li {
+    display: flex;
+    gap: 1rem;
+    padding: .8rem 0;
+    border-bottom: 1px solid var(--niles-border);
+}
+.today-sections p, .today-sections a { font-size: .875rem; line-height: 1.5; }
+.today-sections a { text-decoration: underline; }
+.today-sections li > span { overflow-wrap: anywhere; }
+.niles-content :is(input, select, textarea, form, fieldset) { min-width: 0; max-width: 100%; }
+.niles-content { overflow-wrap: anywhere; }
+.niles-content > div:first-child { flex-wrap: wrap; gap: .5rem; }
+.niles-content :is(.text-zinc-400, .text-zinc-500) { color: var(--niles-muted); }
+.today-intro a { text-decoration: underline; text-underline-offset: .2em; }
+.niles-navigation > div, .niles-navigation > div > div { flex-wrap: wrap; row-gap: .5rem; }
+.today-sections small { display: block; color: var(--niles-muted); }
+.today-item-time { color: var(--niles-muted); flex: 0 0 5rem; font-size: .875rem; }
+@media (prefers-reduced-motion: reduce) {
+    .niles-shell *, .niles-shell *::after { transition-duration: 0s; }
+    .chat-sidebar, .chat-sidebar-backdrop, .project-tile { transition: none; }
+    .animate-blink, .animate-fadeout { animation: none; }
 }

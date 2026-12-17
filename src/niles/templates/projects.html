@@ -1,13 +1,17 @@
 {% extends "workspace.html" %}
 {% block title %}Projekte – Niles AI{% endblock %}
 {% block workspace %}
+<div class="projects-intro">
+    <p class="projects-eyebrow">DEIN ARBEITSBEREICH</p>
+    <p>Alles, woran du mit Niles arbeitest – übersichtlich an einem Ort.</p>
+</div>
 <div class="flex gap-2 flex-wrap items-center my-4">
     <input class="ws-field flex-1" type="search" data-filter="project-grid" aria-label="Projekte filtern" placeholder="Projekte filtern">
     <button class="ws-primary" data-create>＋ Neues Projekt</button>
 </div>
 <ul id="project-grid" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-refresh>
     {% for p in projects %}
-    <li class="min-w-0 border rounded-xl p-3 border-zinc-300 dark:border-zinc-700">
+    <li class="project-tile min-w-0 border rounded-xl p-3 border-zinc-300 dark:border-zinc-700">
         <div class="ws-row">
             {% if p.is_pinned %}<span title="Angeheftet" role="img" aria-label="Angeheftet">★</span>{% endif %}
             <a class="truncate flex-1 font-semibold" href="/ui/projects/{{ p.id }}">{{ p.name }}</a>

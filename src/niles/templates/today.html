@@ -1,0 +1,30 @@
+{% extends "workspace.html" %}
+{% block title %}Heute – Niles AI{% endblock %}
+{% block workspace %}
+<div class="today-overview">
+    <p class="today-date"><time datetime="{{ today.date() }}">{{ today.strftime('%d.%m.%Y') }}</time></p>
+    <h2>Hallo{% if user.display_name %}, {{ user.display_name }}{% endif %}!</h2>
+    <p class="today-intro">Dein Tag im Überblick · <a href="/ui/chat">Zum Chat</a></p>
+    <div class="today-sections">
+        {% for section, label in [('calendar', 'Termine'), ('tasks', 'Aufgaben')] %}
+        <section aria-labelledby="today-{{ section }}-heading">
+            <h3 id="today-{{ section }}-heading">{{ label }}</h3>
+            <div id="today-{{ section }}" aria-live="polite" hx-get="/ui/api/today/{{ section }}"
+                 hx-trigger="load" hx-request='{"timeout":15000}'>
+                <p>{{ label }} werden geladen …</p>
+                <a href="/ui/api/today/{{ section }}">{{ label }} direkt öffnen</a>
+            </div>
+            <p hidden role="alert">Keine Verbindung. <a href="/ui/today" hx-get="/ui/api/today/{{ section }}"
+                hx-target="#today-{{ section }}">{{ label }} erneut laden</a></p>
+            {% if section == 'tasks' and vikunja_url %}
+            <a href="{{ vikunja_url }}" target="_blank" rel="noopener noreferrer">Alle Aufgaben öffnen ↗</a>
+            {% endif %}
+        </section>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+{{ super() }}
+<script nonce="{{ csp_nonce }}" src="/static/js/today.js?v={{ v }}"></script>
+{% endblock %}

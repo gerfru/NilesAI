@@ -5,8 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+import pytest
 
-from niles.agent.citations import citation_suffix, whatsapp_citations
+from niles.agent.citations import answer_sources, citation_suffix, whatsapp_citations
 from niles.agent.core import MAX_TOOL_ROUNDS, NilesAgent
 from niles.agent.prompts import load_system_prompt
 from niles.config import Settings
@@ -46,6 +47,25 @@ def test_same_turn_citations_do_not_guess_between_searches():
     messages.append({"role": "assistant", "tool_calls": [{**call, "id": "other"}]})
     assert citation_suffix("Text [1]", messages) == ""
     assert whatsapp_citations("Text [1]", messages) == "Text [1]"
+    assert answer_sources(messages, []) == []
+
+
+def test_sources_only_include_retrieved_current_turn_metadata():
+    messages = [
+        {"role": "assistant", "content": "[1](https://old.example)"},
+        {"role": "user", "content": "https://question.example"},
+        {"role": "assistant", "tool_calls": [{"id": "n", "function": {"name": "search_notion"}}]},
+        {
+            "role": "tool",
+            "tool_call_id": "n",
+            "content": json.dumps(
+                {"results": [{"source": "Seite", "url": "https://notion.so/id", "content": "private"}] * 2}
+            ),
+        },
+    ]
+    assert answer_sources(messages, []) == [{"kind": "notion", "title": "Seite", "url": "https://notion.so/id"}]
+    messages.append({"role": "user", "content": "Noch einmal"})
+    assert answer_sources(messages, []) == []
 
 
 # --- Helpers ---
@@ -119,6 +139,20 @@ async def _collect(async_gen):
 class TestProcessEventStream:
     """Unit tests for NilesAgent.process_event_stream."""
 
+    async def test_no_sources_published_on_failed_turn(self):
+        agent = _make_agent()
+        agent.history.add_web_turn.side_effect = RuntimeError("schema mismatch")
+        event = _event("context", original_message="Frage")
+        event["notion_sources"] = [{"kind": "notion", "title": "Seite", "url": "https://notion.so/1"}]
+        agent.llm.chat.completions.create = AsyncMock(
+            return_value=_aiter([_make_delta(content="Antwort"), _make_delta(finish_reason="stop")])
+        )
+        with pytest.raises(RuntimeError, match="schema mismatch"):
+            await _collect(agent.process_event_stream(event))
+        agent.history.add_web_turn.assert_awaited_once_with("web-user-1", "Frage", "Antwort", event["notion_sources"])
+        agent.history.add_message.assert_not_awaited()
+        assert "response_sources" not in event
+
     async def test_simple_text_response(self):
         """Simple query with no tool calls yields chunks + done."""
         agent = _make_agent()
@@ -157,10 +191,8 @@ class TestProcessEventStream:
         await _collect(agent.process_event_stream(event))
 
         # User and assistant messages saved together
-        calls = history.add_message.call_args_list
-        assert len(calls) == 2
-        assert calls[0].args == ("test-chat", "user", "Hello")
-        assert calls[1].args == ("test-chat", "assistant", "Response")
+        history.add_web_turn.assert_awaited_once_with("test-chat", "Hello", "Response", [])
+        assert event["response_sources"] == []
 
     async def test_empty_response_yields_fallback(self):
         """Fallback chunk yielded and no history saved when LLM returns empty."""
@@ -245,10 +277,7 @@ class TestProcessEventStream:
         assert create_mock.call_count == 2
 
         # Both user and assistant messages saved after tool resolution
-        calls = agent.history.add_message.call_args_list
-        assert len(calls) == 2
-        assert calls[0].args == ("test-chat", "user", "What is foo?")
-        assert calls[1].args == ("test-chat", "assistant", "The value is bar")
+        agent.history.add_web_turn.assert_awaited_once_with("test-chat", "What is foo?", "The value is bar", [])
 
     async def test_max_tool_rounds_reached(self):
         """Yields error when MAX_TOOL_ROUNDS is exhausted."""
@@ -763,10 +792,16 @@ class TestTextToolCallStreamIntegration:
                 ),
             ]
         )
-        events = await _collect(agent.process_event_stream(_event("Graz?")))
+        event = _event("Graz?")
+        events = await _collect(agent.process_event_stream(event))
         answer = "".join(item["text"] for item in events if item["type"] == "chunk")
         assert answer == f"Ergebnis [2].\n\n[Quelle 2]({url})"
-        agent.history.add_message.assert_any_await("web-user-1", "assistant", answer)
+        sources = [
+            {"kind": "web", "title": "Andere", "url": "https://other.org"},
+            {"kind": "web", "title": "Bericht", "url": url},
+        ]
+        agent.history.add_web_turn.assert_awaited_once_with("web-user-1", "Graz?", answer, sources)
+        assert event["response_sources"] == sources
 
         agent.history.get_recent.return_value = [{"role": "assistant", "content": answer}]
         request = {"name": "send_whatsapp", "parameters": {"to": "435000000000", "text": "Ergebnis [2]."}}
@@ -928,7 +963,7 @@ class TestProcessEvent:
         agent.llm.chat.completions.create = AsyncMock(return_value=_make_response(content="Hallo!"))
         result = await agent.process_event(_event("hi"))
         assert result == "Hallo!"
-        assert agent.history.add_message.await_count == 2
+        agent.history.add_web_turn.assert_awaited_once_with("web-user-1", "hi", "Hallo!", [])
 
     async def test_empty_response_not_saved(self):
         agent = _make_agent()
@@ -937,6 +972,7 @@ class TestProcessEvent:
         result = await agent.process_event(_event())
         assert result == ""
         agent.history.add_message.assert_not_called()
+        agent.history.add_web_turn.assert_not_called()
 
     async def test_llm_error_returns_message(self):
         from openai import OpenAIError

@@ -82,6 +82,7 @@ async def handle_create_event(args: dict, chat_id: str, ctx: ToolContext) -> dic
 
         ctx.pending_confirmations[chat_id] = {
             "action": "create_event",
+            "owner_id": ctx.user_id,
             "params": {
                 "source": writable,
                 "summary": summary,

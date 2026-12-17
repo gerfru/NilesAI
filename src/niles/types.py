@@ -7,7 +7,7 @@ so mypy can verify attribute access without runtime overhead.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict
 
 if TYPE_CHECKING:
     from niles.actions.signal import SignalAction
@@ -101,12 +101,19 @@ class SignalMessage(TypedDict):
     phone: str
 
 
+class AnswerSource(TypedDict):
+    kind: Literal["web", "notion"]
+    title: str
+    url: str
+
+
 class ConversationMessage(TypedDict):
     """Single conversation history message."""
 
     role: str
     content: str
     timestamp: str
+    sources: NotRequired[list[AnswerSource]]
 
 
 class ChatInfo(TypedDict):

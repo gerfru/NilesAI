@@ -407,7 +407,7 @@ async def require_api_key(
 @app.get("/")
 async def root() -> RedirectResponse:
     """Redirect to web UI."""
-    return RedirectResponse(url="/ui/chat", status_code=303)
+    return RedirectResponse(url="/ui/today", status_code=303)
 
 
 @app.get("/metrics")

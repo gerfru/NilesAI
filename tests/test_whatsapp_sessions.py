@@ -413,7 +413,9 @@ class TestAgentPerUserInstance:
 
         result = await agent._execute_tool_call(tool_call, chat_id="web-user-5")
 
-        assert result == {"status": "sent", "to": "435000000000"}
+        assert "confirm" in result
+        whatsapp_mock.send_message.assert_not_called()
+        assert "gesendet" in await agent._ctx.handle_confirmation("web-user-5", "ja")
         whatsapp_mock.send_message.assert_called_once_with(
             to="435000000000",
             text="Hi",

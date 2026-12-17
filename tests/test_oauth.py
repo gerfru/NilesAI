@@ -210,7 +210,7 @@ class TestCallbackGoogleTokenExchange:
         request = self._setup_request(user_store=user_store)
         resp = await _callback(request, code="code", state="valid-state", error="")
         assert resp.status_code == 303
-        assert resp.headers.get("location") == "/ui/chat"
+        assert resp.headers.get("location") == "/ui/today"
 
     async def test_no_whitelist_allows_any_verified_email(self):
         """When google_allowed_emails is empty, any verified email is accepted."""

@@ -1,0 +1,45 @@
+{% set calendar = section == 'calendar' %}
+{% set label = 'Termine' if calendar else 'Aufgaben' %}
+{% macro page_link(number, text) %}
+<a href="/ui/api/today/{{ section }}?page={{ number }}"
+   hx-get="/ui/api/today/{{ section }}?page={{ number }}"
+   hx-target="#today-{{ section }}">{{ text }}</a>
+{% endmacro %}
+{% if data.state == 'unconfigured' %}
+    {% if calendar %}
+    <p>Kein aktiver Kalender eingerichtet. <a href="/ui/settings">Kalender verbinden</a></p>
+    {% else %}
+    <p>Aufgaben sind nicht eingerichtet. <a href="/ui/settings">Einstellungen öffnen</a></p>
+    {% endif %}
+{% elif data.state == 'error' %}
+    <p>{{ label }} konnten nicht geladen werden. {{ page_link(page, 'Erneut versuchen') }}</p>
+{% else %}
+    {% if calendar %}
+        {% if data.stale %}
+        <p>Kalenderdaten sind möglicherweise veraltet oder unvollständig. <a href="/ui/settings">Synchronisierung prüfen</a></p>
+        {% elif data.synced %}
+        <p>Synchronisiert · Stand {{ data.synced.strftime('%d.%m. %H:%M') }}</p>
+        {% endif %}
+        <ul>
+            {% for event in data.events %}
+            <li>
+                <span class="today-item-time">{% if event.all_day %}Ganztägig{% elif event.local_start.date() < today.date() %}Seit {{ event.local_start.strftime('%d.%m.') }}{% else %}{{ event.local_start.strftime('%H:%M') }}{% endif %}</span>
+                <span>{{ event.summary }}<small>{{ event.calendar_name }}</small></span>
+            </li>
+            {% else %}<li>{{ 'Keine Termine für heute.' if page == 1 and not data.stale else 'Keine weiteren Termine geladen.' }}</li>{% endfor %}
+        </ul>
+    {% else %}
+        <p>Abgerufen um {{ today.strftime('%H:%M') }} Uhr</p>
+        <ul>
+            {% for task in data.tasks %}
+            <li>
+                <span class="today-item-time">{{ 'Überfällig' if task.overdue else 'Heute' }}</span>
+                <span>{{ task.title }}<small>{{ task.due.strftime('%d.%m. %H:%M') }}</small></span>
+            </li>
+            {% else %}<li>{{ 'Keine überfälligen oder heute fälligen Aufgaben.' if page == 1 and not data.invalid and not data.truncated else 'Keine fälligen Aufgaben auf dieser Seite.' }}</li>{% endfor %}
+        </ul>
+        {% if data.invalid %}<p>Für einige Aufgaben konnte das Fälligkeitsdatum nicht gelesen werden.</p>{% endif %}
+    {% endif %}
+    {% if data.truncated %}{{ page_link(page + 1, 'Mehr ' ~ label) }}{% endif %}
+{% endif %}
+{% if page > 1 %}{{ page_link(page - 1, 'Vorherige ' ~ label) }}{% endif %}

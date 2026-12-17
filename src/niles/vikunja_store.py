@@ -25,7 +25,7 @@ class VikunjaCredentialStore:
         self.pool = pool
         self._enc = encryptor
 
-    async def get_credentials(self, user_id: int) -> VikunjaCredentials | None:
+    async def get_credentials(self, user_id: int, *, strict: bool = False) -> VikunjaCredentials | None:
         """Get Vikunja credentials for a user (decrypted)."""
         row = await self.pool.fetchrow(
             "SELECT user_id, api_token, api_url, password_synced FROM vikunja_credentials WHERE user_id = $1",
@@ -37,6 +37,8 @@ class VikunjaCredentialStore:
                 try:
                     d["api_token"] = self._enc.decrypt(d["api_token"])
                 except InvalidToken:
+                    if strict:
+                        raise
                     logger.error(  # nosemgrep: python-logger-credential-disclosure
                         "Vikunja credential decryption failed for user %s (key mismatch?)",
                         user_id,

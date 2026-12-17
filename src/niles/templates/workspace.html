@@ -3,11 +3,12 @@
 <div class="workspace flex h-dvh overflow-hidden" data-start="{{ project.id if project_start else '' }}">
     <div class="chat-sidebar-backdrop" data-sidebar-backdrop aria-hidden="true"></div>
     <aside id="chat-sidebar" class="chat-sidebar flex flex-col shrink-0 p-3 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-700" aria-label="Arbeitsbereich">
-        <div class="ws-row">
-            <a class="flex-1 font-bold text-lg" href="/ui/chat">Niles AI</a>
+        <div class="ws-row ws-brand">
+            <a class="flex-1 font-bold text-lg" href="/ui/chat"><span class="ws-brand-mark" aria-hidden="true">N</span> Niles <span class="ws-brand-subtitle">AI</span></a>
             <button data-sidebar-close class="md:hidden" aria-label="Navigation schließen">×</button>
         </div>
         <button class="ws-primary my-2" hx-post="/ui/api/chats" aria-label="Neuer Chat ohne Projekt">＋ Neuer Chat</button>
+        <a href="/ui/today" class="ws-link" {% if active_page == 'today' %}aria-current="page"{% endif %}>Heute</a>
         <button data-search class="ws-link text-left flex justify-between">Suchen <kbd>⌘/Strg K</kbd></button>
         {% include "fragments/chat_list.html" %}
         <div class="border-t border-zinc-200 dark:border-zinc-700 pt-1">
@@ -30,7 +31,7 @@
         </div>
     </aside>
     <main id="main-content" class="min-w-0 flex-1 flex flex-col">
-        <header class="flex items-center p-2 border-b border-zinc-200 dark:border-zinc-700">
+        <header class="ws-header flex items-center p-2 border-b border-zinc-200 dark:border-zinc-700">
             <button data-sidebar-toggle aria-controls="chat-sidebar" aria-expanded="true" aria-label="Navigation umschalten" class="ws-icon">☰</button>
             <div id="ws-heading" data-refresh class="ws-row flex-1 min-w-0" data-current="{{ active_chat }}">
                 {% if readonly %}
@@ -39,6 +40,8 @@
                     <a class="shrink-0" href="/ui/projects">Projekte</a> /
                     <h1 class="truncate flex-1 font-semibold">{{ project.name }}</h1>
                     <button data-project-menu="{{ project.id }}" aria-label="Projektaktionen">···</button>
+                {% elif active_page == 'today' %}
+                    <h1 class="font-semibold">Heute</h1>
                 {% elif active_page == 'projects' %}
                     <h1 class="font-semibold">Alle Projekte</h1>
                 {% else %}

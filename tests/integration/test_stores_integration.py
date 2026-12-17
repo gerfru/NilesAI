@@ -13,6 +13,22 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 
 
 class TestConversationHistory:
+    async def test_sources_belong_to_one_answer_and_owner(self, pool_in_tx, seed_user):
+        history = ConversationHistory(pool_in_tx)
+        chat = "test-owned-sources"
+        await pool_in_tx.execute("INSERT INTO chats (chat_id, user_id) VALUES ($1, $2)", chat, seed_user)
+        sources = [{"kind": "web", "title": "Site", "url": "https://example.org"}]
+        await history.add_web_turn(chat, "Question", "Answer", sources)
+        await history.add_web_turn(chat, "Question", "Again", [])
+        assert await history.get_recent(chat, user_id=seed_user + 1) == []
+        assert all("sources" not in msg for msg in await history.get_recent(chat))
+        first = await history.get_recent(chat, limit=2, offset=2, user_id=seed_user)
+        second = await history.get_recent(chat, limit=2, user_id=seed_user)
+        assert "sources" not in first[0] and first[1]["sources"] == sources
+        assert second[1]["sources"] == []
+        await history.clear(chat)
+        assert await history.get_recent(chat, user_id=seed_user) == []
+
     async def test_add_and_get_messages(self, pool_in_tx):
         history = ConversationHistory(pool_in_tx)
         await history.add_message("integ-chat", "user", "Hello")

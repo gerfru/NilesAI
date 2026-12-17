@@ -50,6 +50,41 @@ class MemoryStore:
             json.dumps(value, ensure_ascii=False),
         )
 
+    async def get_with_presence(self, user_id: int, key: str) -> tuple[bool, Any]:
+        """Read a value without conflating a missing key with JSON null."""
+        row = await self.pool.fetchrow("SELECT value FROM memory WHERE user_id = $1 AND key = $2", user_id, key)
+        if row is None:
+            return False, None
+        return True, json.loads(row["value"])
+
+    async def set_if_unchanged(self, user_id: int, key: str, value: Any, present: bool, previous: Any) -> bool:
+        """Save only if the value shown for confirmation has not changed."""
+        if present:
+            row = await self.pool.fetchrow(
+                """
+                UPDATE memory SET value = $3::jsonb, updated_at = NOW()
+                WHERE user_id = $1 AND key = $2 AND value = $4::jsonb
+                RETURNING key
+                """,
+                user_id,
+                key,
+                json.dumps(value, ensure_ascii=False),
+                json.dumps(previous, ensure_ascii=False),
+            )
+        else:
+            row = await self.pool.fetchrow(
+                """
+                INSERT INTO memory (user_id, key, value, created_at, updated_at)
+                VALUES ($1, $2, $3::jsonb, NOW(), NOW())
+                ON CONFLICT (user_id, key) DO NOTHING
+                RETURNING key
+                """,
+                user_id,
+                key,
+                json.dumps(value, ensure_ascii=False),
+            )
+        return row is not None
+
     async def delete(self, user_id: int, key: str) -> bool:
         """Delete a key for a specific user. Returns True if the key existed."""
         result = await self.pool.execute(

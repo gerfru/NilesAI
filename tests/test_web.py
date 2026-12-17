@@ -245,7 +245,7 @@ class TestWebAuth:
         assert _verify_csrf(request) is False
 
     async def test_login_submit_valid_password(self):
-        """Correct email + password → redirect to /ui/chat."""
+        """Correct email + password → redirect to Today."""
         user_store = AsyncMock()
         user_store.has_password_users.return_value = True
         user_store.get_with_hash.return_value = {
@@ -264,7 +264,7 @@ class TestWebAuth:
             mock_ph.verify.return_value = True
             response = await _login(request, email="test@example.com", password="correct")
         assert response.status_code == 303
-        assert response.headers["location"] == "/ui/chat"
+        assert response.headers["location"] == "/ui/today"
         _login_attempts.clear()
 
     async def test_login_submit_wrong_password(self):
@@ -470,6 +470,106 @@ async def workspace():
 
 
 class TestWorkspace:
+    async def test_notion_metadata_stream_and_owned_history_rendering(self, workspace):
+        client, state = workspace
+        hit = {"page_url": "https://notion.so/1", "page_title": "<b>Seite</b>", "chunk_text": "private snippet"}
+        state.agent.notion_retriever.search.return_value = [hit, hit, {**hit, "page_url": "javascript:alert(1)"}]
+
+        async def stream(event):
+            assert "private snippet" in event["content"]
+            event["response_sources"] = event["notion_sources"]
+            yield {"type": "chunk", "text": "Antwort"}
+            yield {"type": "done"}
+
+        state.agent.process_event_stream = stream
+        response = await client.post(
+            "chat/stream", data={"message": "Frage", "chat": "old", "expected": _A, "notion_search": "true"}
+        )
+        done = json.loads(response.text.strip().split("\n\n")[-1].removeprefix("data: "))
+        sources = [{"kind": "notion", "title": "<b>Seite</b>", "url": "https://notion.so/1"}]
+        assert done == {"type": "done", "sources": sources}
+        state.chat_store.get.return_value = {"chat_id": "old", "project_id": None}
+        state.chat_store.list_for_user.return_value = [{"chat_id": "old", "title": "Alt", "project_id": None}]
+        state.project_store.list_for_user.return_value = []
+        state.history.get_recent.return_value = [
+            {"role": "assistant", "content": "Alt"},
+            {"role": "assistant", "content": "Neu", "sources": []},
+            {"role": "assistant", "content": "Antwort", "sources": sources},
+        ]
+        for path in ("http://test/ui/chat?chat=old", "chat/history?chat=old&offset=20"):
+            page = await client.get(path)
+            assert page.status_code == 200
+            assert page.text.count('class="chat-sources"') == 2
+            assert page.text.count("Keine Quellenangaben verfügbar") == 1
+            assert "Herangezogene Quellen" in page.text and 'href="https://notion.so/1"' in page.text
+            assert "&lt;b&gt;Seite&lt;/b&gt;" in page.text
+            assert state.history.get_recent.await_args.kwargs["user_id"] == 1
+
+    async def test_today_page_shows_user_scoped_calendar(self, workspace):
+        from niles.actions.briefing import BriefingGenerator
+        from niles.jobs.briefing import BriefingDelivery
+
+        client, state = workspace
+        store = AsyncMock()
+        store.sync_status_for_user.return_value = None
+        state.http_clients = SimpleNamespace(general=AsyncMock())
+        generator = BriefingGenerator(store, weather_client=AsyncMock(), vikunja_client=state.http_clients.general)
+        state.briefing = BriefingDelivery(state.settings, generator, state.wa_store, state.whatsapp_action)
+        state.project_store.list_for_user.return_value = []
+        state.chat_store.list_for_user.return_value = []
+
+        page = await client.get("http://test/ui/today")
+
+        assert page.status_code == 200
+        assert 'hx-get="/ui/api/today/calendar"' in page.text
+        assert 'hx-get="/ui/api/today/tasks"' in page.text
+        assert page.headers["cache-control"] == "no-store"
+        store.sync_status_for_user.assert_not_awaited()
+
+        calendar = await client.get("today/calendar?uid=99")
+        assert "Kein aktiver Kalender eingerichtet." in calendar.text
+        assert calendar.headers["cache-control"] == "no-store"
+        store.sync_status_for_user.assert_awaited_once_with(1)
+        assert "Aufgaben sind nicht eingerichtet." in (await client.get("today/tasks")).text
+        store.sync_status_for_user.side_effect = TimeoutError("private details")
+        calendar = await client.get("today/calendar")
+        assert "Termine konnten nicht geladen werden." in calendar.text
+        assert "private details" not in calendar.text
+        client.cookies.clear()
+        assert (await client.get("today/tasks")).status_code == 401
+        assert (await client.get("today/calendar")).status_code == 401
+
+    async def test_today_fragments_show_more_and_escape_external_data(self, workspace):
+        from datetime import UTC, datetime
+
+        from httpx import Request, Response
+
+        client, state = workspace
+        events = AsyncMock()
+        now = datetime.now(UTC)
+        events.sync_status_for_user.return_value = {"oldest_sync": now, "incomplete": False}
+        events.overlapping_for_user.return_value = [
+            {"summary": "<private>", "all_day": True, "dtstart": now, "calendar_name": "Office"}
+        ]
+        credentials = AsyncMock()
+        credentials.get_credentials.return_value = {"api_url": "https://tasks.example", "api_token": "secret-token"}
+        state.briefing = SimpleNamespace(briefing_generator=SimpleNamespace(store=events, vikunja_store=credentials))
+        state.http_clients = SimpleNamespace(general=AsyncMock())
+        state.http_clients.general.get.return_value = Response(
+            200,
+            request=Request("GET", "https://tasks.example/tasks"),
+            headers={"X-Pagination-Total-Pages": "2"},
+            json=[{"title": "<task>", "due_date": now.isoformat()}],
+        )
+        tasks = await client.get("today/tasks")
+        assert "Mehr Aufgaben" in tasks.text and "today/tasks?page=2" in tasks.text
+        assert "&lt;task&gt;" in tasks.text and "secret-token" not in tasks.text
+        events.sync_status_for_user.assert_not_awaited()
+        calendar = await client.get("today/calendar")
+        assert "Synchronisiert" in calendar.text and "Ganztägig" in calendar.text
+        assert "&lt;private&gt;" in calendar.text
+        assert (await client.get("today/tasks?page=0")).status_code == 422
+
     async def test_archive_uses_injected_store_and_signed_owner(self):
         app = FastAPI()
         app.include_router(router)
@@ -508,6 +608,21 @@ class TestWorkspace:
             assert ("Projektanweisungen aktiv" in page.text) == contextual
             assert page.text.count('id="chat-form"') == int(path != "projects")
         state.chat_store.create.assert_not_awaited()
+
+    async def test_chat_explains_enabled_search_options(self, workspace):
+        client, state = workspace
+        state.settings.feature_search = True
+        state.chat_store.list_for_user.return_value = [{"chat_id": "free", "title": "Garten", "project_id": None}]
+        state.project_store.list_for_user.return_value = []
+        state.history.get_recent.return_value = []
+
+        page = await client.get("http://test/ui/chat?chat=free")
+
+        assert page.status_code == 200
+        assert "Websuche an – Suchbegriffe können an Brave gesendet werden." in page.text
+        assert "Notion-Suche aus" in page.text
+        assert 'aria-pressed="true" data-search-toggle' in page.text
+        assert 'aria-pressed="false" data-notion-toggle' in page.text
 
     async def test_missing_links_never_resolve_to_a_different_chat(self, workspace):
         client, state = workspace
@@ -727,7 +842,7 @@ class TestChatEndpoints:
 
         await _chat_page(request)
 
-        history.get_recent.assert_called_once_with("web-user-1", limit=_CHAT_PAGE_SIZE)
+        history.get_recent.assert_called_once_with("web-user-1", limit=_CHAT_PAGE_SIZE, user_id=1)
 
 
 async def _update(request, key, value):

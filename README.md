@@ -41,7 +41,7 @@ knowledge base. LLM inference runs locally. Optional integrations send data to e
 - **Local inference** — Ollama runs the model locally. Optional web search sends search terms to Brave.
 - **Talk to it like a person** — "Hey Niles, was steht morgen an?" via WhatsApp self-chat, Signal, or the web UI. Natural language in, tool calls under the hood.
 - **Connects your world** — Calendar via CalDAV + ICS (incl. Google Calendar as read-only ICS subscription), contacts (CardDAV), tasks (Vikunja), knowledge base (Notion + pgvector RAG), web search (Brave LLM Context API), weather — one assistant for everything.
-- **Extensible via MCP** — Add community tools via Model Context Protocol. Destructive operations are automatically blocked.
+- **Extensible via MCP** — Administrators explicitly classify each approved tool as `read` or `write`. Writes require confirmation. Unlisted tools and tools with blocked destructive prefixes are unavailable.
 - **Multi-user from day one** — Google OAuth login, per-user WhatsApp sessions, per-user task lists.
 - **One command to run it** — Docker Compose, auto-provisioned accounts, automated briefings. No manual wiring.
 
@@ -69,14 +69,17 @@ knowledge base. LLM inference runs locally. Optional integrations send data to e
 - Multi-source calendar sync (CalDAV + ICS, incl. read-only Google Calendar via ICS) with event search and creation
 - Task management via Vikunja (list, create, complete) with auto-provisioned per-user accounts
 - Contact sync via CardDAV with multi-phone support
+- Creating tasks, saving memory and sending WhatsApp or Signal messages (including to yourself) require confirmation; pending confirmations expire after five minutes.
 
 ### Web UI
 
 - Chat with SSE streaming, markdown rendering (marked.js + DOMPurify)
+- **Today:** `/ui/today` loads calendar events and due tasks independently. Browse further pages or retry one section without reloading the other. Direct links to `/ui/chat` and projects still work.
+- **Sources:** new web answers retain available Web and Notion references with the answer. These are retrieved references, not fact checks. Older messages are unchanged.
 - **Workspace:** “Neuer Chat” starts outside a project. Open a project and send the first message to start a project chat. Project instructions affect future replies, not access to other chat histories.
 - Use `···` to rename, move, remove or archive a chat. On desktop, drag chats onto projects or “Chats ohne Projekt”. Undo the last move before another action or navigation. Archiving a project keeps its chats without the project instructions.
 - Search project and chat titles with Ctrl/⌘+K (Esc closes the dialog). Pin projects from their menu to keep them first across devices. Signal history remains read-only.
-- Upgrading an existing database requires Alembic revision `015` (`alembic upgrade head`) before starting this version. Existing projects start unpinned.
+- **Upgrade:** back up the database and apply Alembic revision `016` before starting this version. The Docker entrypoint runs `python -m niles.migrate` automatically. Review custom MCP entries in `config/mcp_servers.yaml` against the [deployment instructions](docs/Deployment.md) before restarting. Restarting discards pending confirmations.
 - Settings dashboard, calendar/contact/WhatsApp/Signal management
 - Dark mode, WCAG accessibility (labels, ARIA, skip-link, focus-visible)
 
@@ -175,7 +178,7 @@ The LLM can invoke these tools during conversations:
 | `mcp__search__web_search` | Web search via Brave LLM Context API (when enabled) |
 | `mcp__weather__*` | Weather data (current + forecast, Open-Meteo) |
 
-Additional MCP tools from external servers are automatically discovered.
+External MCP discovery exposes only approved tools.
 
 ---
 

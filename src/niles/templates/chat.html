@@ -12,7 +12,6 @@
     {% endif %}
 
     <div id="chat-messages" role="log" aria-live="polite" class="flex-1 overflow-y-auto py-4 thin-scrollbar" {% if project_start %}hidden{% endif %}
-         data-user-avatar="{{ user.avatar_url }}"
          data-channel="{{ channel }}"
          data-readonly="{{ 'true' if readonly else 'false' }}">
         {% if has_more %}
@@ -20,13 +19,13 @@
             <button hx-get="/ui/api/chat/history?offset={{ next_offset }}&channel={{ channel }}&chat={{ active_chat }}"
                     hx-target="#load-more-container"
                     hx-swap="outerHTML"
-                    class="text-sm text-blue-500 dark:text-blue-400 border border-blue-500 dark:border-blue-400 rounded-lg px-4 py-2 bg-transparent hover:bg-blue-50 dark:hover:bg-zinc-800 cursor-pointer">
+                    class="text-sm text-zinc-700 dark:text-zinc-200 border border-zinc-500 dark:border-zinc-400 rounded-lg px-4 py-2 bg-transparent hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer">
                 Aeltere Nachrichten laden
             </button>
         </div>
         {% endif %}
         {% if not messages and not has_more and not project_start %}
-        <div class="chat-empty flex items-center justify-center h-full text-zinc-400 italic text-center px-4">
+        <div class="chat-empty flex items-center justify-center h-full text-center px-4">
             {% if readonly and channel == "whatsapp" %}
                 Noch keine WhatsApp-Nachrichten.<br>
                 <span class="text-xs">Schreibe dir auf WhatsApp eine Nachricht mit
@@ -34,7 +33,7 @@
             {% elif readonly %}
                 Noch keine Interaktionen.
             {% else %}
-                Starte eine Unterhaltung...
+                <div><p class="chat-empty-title">Was kann ich für dich tun?</p><p class="chat-empty-description">Dein persönlicher Assistent ist bereit.</p></div>
             {% endif %}
         </div>
         {% endif %}
@@ -42,7 +41,7 @@
         {% if msg.role == 'user' %}
         {{ user_bubble(msg.content, msg.timestamp, user) }}
         {% else %}
-        {{ assistant_bubble(msg.content, msg.timestamp) }}
+        {{ assistant_bubble(msg.content, msg.timestamp, msg.sources | default(none)) }}
         {% endif %}
         {% endfor %}
     </div>
@@ -69,14 +68,15 @@
     <form id="chat-form" class="mt-2" method="post">
         <input type="hidden" name="chat" value="{{ active_chat }}">
         <label for="chat-input" class="sr-only">Nachricht</label>
-        <div class="flex items-end rounded-full border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 focus-within:ring-2 focus-within:ring-blue-500 overflow-hidden pl-5 pr-2 py-1">
-            <div class="chat-input-grow flex-1">
+        <div class="chat-composer rounded-2xl border p-2">
+            <div class="chat-input-grow px-2">
                 <textarea id="chat-input" name="message" rows="1" placeholder="{{ 'Neuen Projektchat starten …' if project_start else 'Nachricht eingeben …' }}"
                           required autocomplete="off" {% if not project_start %}autofocus{% endif %} maxlength="2000"
                           class="resize-none overflow-hidden bg-transparent text-zinc-900 dark:text-zinc-100 text-base outline-none"
                           data-autogrow></textarea>
                 <div class="invisible whitespace-pre-wrap break-words" aria-hidden="true" data-autogrow-mirror></div>
             </div>
+            <div class="chat-tools flex flex-wrap items-center gap-1">
             {% if feature_search %}
             <button type="button" aria-label="Automatische Websuche" aria-pressed="true" data-search-toggle
                     class="w-10 h-10 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-600 dark:text-zinc-500 dark:hover:text-zinc-300 cursor-pointer border-0 shrink-0 transition-colors duration-150 mb-0.5"
@@ -84,6 +84,7 @@
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5 pointer-events-none">
                     <path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11ZM2 9a7 7 0 1 1 12.452 4.391l3.328 3.329a.75.75 0 1 1-1.06 1.06l-3.329-3.328A7 7 0 0 1 2 9Z" clip-rule="evenodd"/>
                 </svg>
+                Websuche
             </button>
             <input type="hidden" name="web_search" value="true">
             {% endif %}
@@ -95,16 +96,24 @@
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5 pointer-events-none">
                     <path d="M10.75 16.82A7.462 7.462 0 0 1 15 15.5c.71 0 1.396.098 2.046.282A.75.75 0 0 0 18 15.06V4.94a.75.75 0 0 0-.546-.721A9.006 9.006 0 0 0 15 3.75a9.006 9.006 0 0 0-4.25 1.065v12.005ZM9.25 4.815A9.006 9.006 0 0 0 5 3.75a9.006 9.006 0 0 0-2.454.469A.75.75 0 0 0 2 4.94v10.12a.75.75 0 0 0 .954.721A7.462 7.462 0 0 1 5 15.5a7.462 7.462 0 0 1 4.25 1.32V4.815Z"/>
                 </svg>
+                Notion
             </button>
             <input type="hidden" name="notion_search" value="false">
             {% endif %}
             <button type="submit" aria-label="Senden"
-                    class="w-10 h-10 flex items-center justify-center bg-blue-500 text-white rounded-full hover:bg-blue-600 cursor-pointer border-0 shrink-0 transition-colors duration-150 mb-0.5">
+                    class="ml-auto w-10 h-10 flex items-center justify-center rounded-xl cursor-pointer shrink-0">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5">
                     <path d="M3.105 2.29a.75.75 0 0 0-.826.95l1.414 4.926A1.5 1.5 0 0 0 5.135 9.25h6.115a.75.75 0 0 1 0 1.5H5.135a1.5 1.5 0 0 0-1.442 1.084L2.28 16.76a.75.75 0 0 0 .826.95l15.202-7.23a.75.75 0 0 0 0-1.36L3.105 2.29Z"/>
                 </svg>
             </button>
+            </div>
         </div>
+        {% if feature_search or feature_notion %}
+        <div class="chat-capabilities" aria-live="polite">
+            {% if feature_search %}<span data-toggle-status="web_search">Websuche an – Suchbegriffe können an Brave gesendet werden.</span>{% endif %}
+            {% if feature_notion %}<span data-toggle-status="notion_search">Notion-Suche aus</span>{% endif %}
+        </div>
+        {% endif %}
         <div id="editor-context" data-refresh data-project="{{ project.id if project else '' }}">
             {% if project %}
             <button type="button" data-edit="{{ project.id }}" class="ws-hint">

@@ -3,15 +3,17 @@
 {% block footer %}{% endblock %}
 {% block content %}
 <div class="flex justify-center items-center min-h-[calc(100vh-200px)]">
-    <div class="w-full max-w-sm bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-8">
-        <h2 class="text-2xl font-bold text-center mb-6 text-zinc-900 dark:text-white">Niles AI Login</h2>
+    <div class="login-panel w-full max-w-sm bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-8">
+        <p class="login-eyebrow">NILES AI</p>
+        <h1 class="login-title">Willkommen zurück.</h1>
+        <p class="login-intro">Melde dich bei deinem persönlichen Assistenten an.</p>
         {% if error %}
         <p role="alert" class="text-red-600 dark:text-red-400 text-sm mb-4 text-center">{{ error }}</p>
         {% endif %}
 
         {% if google_configured %}
         <a href="/ui/login/google"
-           class="block w-full text-center bg-blue-500 hover:bg-blue-600 text-white font-medium rounded-lg py-3 no-underline mb-4">Mit Google anmelden</a>
+           class="block w-full text-center bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 text-white font-medium rounded-lg py-3 no-underline mb-4">Mit Google anmelden</a>
         {% endif %}
 
         {% if password_users_exist %}
@@ -21,13 +23,13 @@
                 <label for="email" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">E-Mail</label>
                 <input type="email" id="email" name="email" required autofocus
                        placeholder="name@example.com"
-                       class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                       class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             </div>
             <div>
                 <label for="password" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">Passwort</label>
                 <input type="password" id="password" name="password" required
                        placeholder="Passwort"
-                       class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                       class="w-full px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             </div>
             <button type="submit"
                     class="w-full bg-zinc-600 hover:bg-zinc-700 text-white font-medium rounded-lg py-2.5 cursor-pointer border-0 text-base">Login</button>
