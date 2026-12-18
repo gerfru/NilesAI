@@ -9,8 +9,38 @@ import pytest
 
 from niles.actions.today import TodayOverview
 from niles.event_store import EventStore
+from niles.sources.web._today import _heading
 
 TZ = ZoneInfo("Europe/Vienna")
+
+
+@pytest.mark.parametrize("hour, greeting", [(8, "Guten Morgen"), (12, "Guten Tag"), (22, "Guten Abend"), (0, "Hallo")])
+def test_local_heading(hour, greeting):
+    heading = _heading(datetime(2026, 3, 29, hour, tzinfo=TZ))
+    assert heading["date_label"] == "Sonntag, 29. März 2026"
+    assert heading["greeting"] == greeting
+
+
+async def test_calendar_separates_finished_running_and_parallel_events():
+    now = datetime(2026, 10, 25, 1, 15, tzinfo=UTC)
+    earlier = now - timedelta(minutes=40)
+    later = now + timedelta(minutes=20)
+    store = AsyncMock()
+    store.sync_status_for_user.return_value = {"incomplete": False, "oldest_sync": now}
+    row = {"dtstart": earlier, "next_start": later, "all_day": False, "finished": False}
+    store.overlapping_for_user.return_value = [
+        {**row, "all_day": True},
+        row,
+        {**row, "dtend": later},
+        {**row, "dtstart": later},
+        {**row, "dtstart": later},
+        {**row, "dtend": now, "finished": True},
+    ]
+    async with httpx.AsyncClient() as client:
+        result = await TodayOverview(store, None, client, "Europe/Vienna", "").calendar(42, now)
+    assert [e.get("label") for e in result["events"]] == [None, None, "Läuft gerade", "Als Nächstes", "Als Nächstes"]
+    assert len(result["past"]) == 1
+    assert result["refresh_seconds"] == 1201
 
 
 async def test_calendar_query_requires_owner_and_overlapping_range():
@@ -19,24 +49,25 @@ async def test_calendar_query_requires_owner_and_overlapping_range():
     start = datetime(2026, 3, 29, 0, tzinfo=TZ)
     end = datetime(2026, 3, 30, 0, tzinfo=TZ)
 
-    await store.overlapping_for_user(start, end, 42, 21)
+    await store.overlapping_for_user(start, end, 42, 21, 0, start)
 
     query, *params = pool.fetch.await_args.args
     assert "cs.user_id = $1 AND cs.enabled" in query
-    assert params == [42, start, end, start.replace(tzinfo=UTC), end.replace(tzinfo=UTC), 21, 0]
+    assert params == [42, start, end, start.replace(tzinfo=UTC), end.replace(tzinfo=UTC), 21, 0, start]
 
 
 async def test_calendar_uses_local_day_and_user_scope():
     store = AsyncMock()
     store.sync_status_for_user.return_value = {"incomplete": False, "oldest_sync": datetime(2026, 3, 29, 4, tzinfo=TZ)}
     store.overlapping_for_user.return_value = [
-        {"summary": "Overnight", "dtstart": datetime(2026, 3, 28, 23, tzinfo=TZ), "all_day": False}
+        {"summary": "Overnight", "dtstart": datetime(2026, 3, 28, 23, tzinfo=TZ), "all_day": False, "finished": False}
     ]
     async with httpx.AsyncClient() as client:
         overview = TodayOverview(store, None, client, "Europe/Vienna", "")
         result = await overview.calendar(42, datetime(2026, 3, 29, 12, tzinfo=TZ))
 
-    start, end, user_id, limit, offset = store.overlapping_for_user.await_args.args
+    start, end, user_id, limit, offset, instant = store.overlapping_for_user.await_args.args
+    assert instant == datetime(2026, 3, 29, 12, tzinfo=TZ)
     assert user_id == 42
     assert start == datetime(2026, 3, 29, 0, tzinfo=TZ)
     assert end == datetime(2026, 3, 30, 0, tzinfo=TZ)

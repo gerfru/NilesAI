@@ -22,13 +22,13 @@ class TodayStore:
         self.credentials = credentials
 
     async def calendar(
-        self, user_id: int, start: datetime, end: datetime, limit: int, offset: int
+        self, user_id: int, start: datetime, end: datetime, limit: int, offset: int, now: datetime
     ) -> tuple[Mapping | None, Sequence[Mapping]]:
         try:
             status = await self.events.sync_status_for_user(user_id)
             if status is None:
                 return None, []
-            rows = await self.events.overlapping_for_user(start, end, user_id, limit, offset)
+            rows = await self.events.overlapping_for_user(start, end, user_id, limit, offset, now)
             return status, rows
         except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as exc:
             raise TodayDataError from exc

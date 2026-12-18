@@ -37,7 +37,7 @@ class TodayOverview:
     async def calendar(self, user_id: int, now: datetime, page: int = 1) -> dict:
         start, end = self._day(now)
         try:
-            status, rows = await self.store.calendar(user_id, start, end, _LIMIT + 1, (page - 1) * _LIMIT)
+            status, rows = await self.store.calendar(user_id, start, end, _LIMIT + 1, (page - 1) * _LIMIT, now)
             if status is None:
                 return {"state": "unconfigured", "events": []}
         except TodayDataError:
@@ -48,13 +48,30 @@ class TodayOverview:
         # The scheduled sync is daily; allow for the 25-hour autumn day.
         stale = status["incomplete"] or not synced or now.astimezone(UTC) - synced.astimezone(UTC) > timedelta(hours=26)
         events = []
+        past = []
+        instant = now.astimezone(UTC)
+        changes = [end.astimezone(UTC)]
         for row in rows[:_LIMIT]:
             event = dict(row)
             event["local_start"] = event["dtstart"].astimezone(self.tz)
+            if event["finished"]:
+                past.append(event)
+                continue
+            if not event["all_day"]:
+                begins = event["dtstart"].astimezone(UTC)
+                if begins > instant:
+                    changes.append(begins)
+                    if not stale and begins == event["next_start"].astimezone(UTC):
+                        event["label"] = "Als Nächstes"
+                elif event.get("dtend") and event["dtend"].astimezone(UTC) > instant:
+                    event["label"] = "Läuft gerade"
+                    changes.append(event["dtend"].astimezone(UTC))
             events.append(event)
         return {
             "state": "ready",
             "events": events,
+            "past": past,
+            "refresh_seconds": int((min(changes) - instant).total_seconds()) + 1,
             "truncated": len(rows) > _LIMIT,
             "stale": stale,
             "synced": synced.astimezone(self.tz) if synced else None,

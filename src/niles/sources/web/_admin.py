@@ -11,30 +11,53 @@ from ._core import (
     _ensure_csrf_cookie,
     _require_admin,
     _require_admin_page,
+    _workspace_context,
     router,
     templates,
 )
 
-from ._deps import Admin, SessionDep
+from ._deps import Admin, SessionDep, WorkspaceDep
 
 logger = logging.getLogger(__name__)
 
 
+async def _users_page(
+    request: Request,
+    user: dict,
+    admin_action: Admin,
+    workspace: WorkspaceDep,
+    *,
+    error: str | None = None,
+    success: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    response = templates.TemplateResponse(
+        request,
+        "admin_users.html",
+        {
+            **await _workspace_context(workspace, user),
+            "active_page": "admin",
+            "current_user": user,
+            "users": await admin_action.list_users(),
+            "error": error,
+            "success": success,
+        },
+        status_code=status_code,
+    )
+    _ensure_csrf_cookie(request, response)
+    return response
+
+
 @router.get("/admin/users", response_class=HTMLResponse)
-async def admin_users_page(request: Request, auth: SessionDep, admin_action: Admin) -> Response:
+async def admin_users_page(
+    request: Request, auth: SessionDep, admin_action: Admin, workspace: WorkspaceDep
+) -> Response:
     """Admin page: list and manage users."""
     user, error = await _require_admin_page(request, auth)
     if error:
         return error
     assert user is not None
-    users = await admin_action.list_users()
-    response = templates.TemplateResponse(
-        request,
-        "admin_users.html",
-        {"current_user": user, "users": users, "error": None, "success": None},
-    )
-    _ensure_csrf_cookie(request, response)
-    return response
+    return await _users_page(request, user, admin_action, workspace)
 
 
 @router.post("/api/admin/users")
@@ -42,6 +65,7 @@ async def admin_create_user(
     request: Request,
     auth: SessionDep,
     admin_action: Admin,
+    workspace: WorkspaceDep,
     email: str = Form(...),
     display_name: str = Form(...),
     password: str = Form(...),
@@ -54,32 +78,9 @@ async def admin_create_user(
 
     try:
         new_user = await admin_action.create_user(email, display_name, password)
-    except DuplicateEmailError as e:
-        users = await admin_action.list_users()
-        return templates.TemplateResponse(
-            request,
-            "admin_users.html",
-            {
-                "current_user": user,
-                "users": users,
-                "error": str(e),
-                "success": None,
-            },
-            status_code=409,
-        )
-    except ValueError as e:
-        users = await admin_action.list_users()
-        return templates.TemplateResponse(
-            request,
-            "admin_users.html",
-            {
-                "current_user": user,
-                "users": users,
-                "error": str(e),
-                "success": None,
-            },
-            status_code=400,
-        )
+    except (DuplicateEmailError, ValueError) as e:
+        status = 409 if isinstance(e, DuplicateEmailError) else 400
+        return await _users_page(request, user, admin_action, workspace, error=str(e), status_code=status)
 
     logger.info(
         "Admin %s created user: %s (id=%s)",
@@ -88,16 +89,12 @@ async def admin_create_user(
         new_user["id"],
     )
 
-    users = await admin_action.list_users()
-    return templates.TemplateResponse(
+    return await _users_page(
         request,
-        "admin_users.html",
-        {
-            "current_user": user,
-            "users": users,
-            "error": None,
-            "success": f"User '{new_user['display_name']}' ({new_user['email']}) angelegt.",
-        },
+        user,
+        admin_action,
+        workspace,
+        success=f"Benutzer '{new_user['display_name']}' ({new_user['email']}) angelegt.",
     )
 
 
@@ -152,7 +149,7 @@ async def admin_deactivate_user(request: Request, auth: SessionDep, admin_action
         user_id,
     )
     return Response(
-        content="User deaktiviert.",
+        content="Benutzer deaktiviert.",
         headers={"HX-Trigger": "userUpdated"},
     )
 

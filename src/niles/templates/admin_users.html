@@ -1,10 +1,10 @@
-{% extends "base.html" %}
-{% block title %}User-Verwaltung - Niles AI{% endblock %}
-{% block content %}
-<div class="flex items-center justify-between mb-4">
-    <h1 class="text-2xl font-semibold tracking-tight">User-Verwaltung</h1>
+{% extends "workspace.html" %}
+{% block title %}Benutzerverwaltung – Niles AI{% endblock %}
+{% block workspace %}
+<div id="admin-users" class="niles-content py-5">
+<div class="mb-4">
     <a href="/ui/settings"
-       class="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white no-underline">&larr; Settings</a>
+       class="text-sm">&larr; Einstellungen</a>
 </div>
 
 {% if error %}
@@ -14,11 +14,11 @@
 <p role="status" class="text-green-600 dark:text-green-400 text-sm mb-4">{{ success }}</p>
 {% endif %}
 
-<div id="toast" class="hidden text-sm mb-4"></div>
+<div id="toast" role="status" class="text-sm mb-4"></div>
 
 <div class="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-4 sm:p-6 mb-6">
-    <h2 class="text-lg font-semibold mb-4 text-zinc-900 dark:text-white">Neuen User anlegen</h2>
-    <form hx-post="/ui/api/admin/users" hx-target="body" hx-swap="innerHTML" class="space-y-3">
+    <h2 class="text-lg font-semibold mb-4 text-zinc-900 dark:text-white">Neuen Benutzer anlegen</h2>
+    <form id="create-user" hx-post="/ui/api/admin/users" hx-target="#admin-users" hx-select="#admin-users" hx-swap="outerHTML" class="space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
                 <label for="email" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">E-Mail</label>
@@ -40,13 +40,13 @@
             </div>
         </div>
         <button type="submit"
-                class="px-4 py-2 text-sm text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded-lg cursor-pointer border-0">User anlegen</button>
+                class="px-4 py-2 text-sm text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded-lg cursor-pointer border-0">Benutzer anlegen</button>
     </form>
 </div>
 
 <div class="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-4 sm:p-6 mb-6">
-    <h2 class="text-lg font-semibold mb-4 text-zinc-900 dark:text-white">Bestehende User</h2>
-    <div class="overflow-x-auto">
+    <h2 class="text-lg font-semibold mb-4 text-zinc-900 dark:text-white">Bestehende Benutzer</h2>
+    <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Benutzerliste">
         <table class="w-full text-sm">
             <thead>
                 <tr class="border-b border-zinc-200 dark:border-zinc-700 text-left">
@@ -80,24 +80,24 @@
                         <div class="flex items-center gap-2">
                             {% if u.auth_method == 'password' %}
                             <button type="button"
-                                    onclick="togglePwForm({{ u.id }})"
+                                    data-password-toggle aria-expanded="false" aria-controls="pw-form-{{ u.id }}"
                                     class="text-xs text-zinc-700 hover:text-zinc-600 dark:text-zinc-200 dark:hover:text-zinc-300 bg-transparent border-0 cursor-pointer underline">Passwort</button>
                             {% endif %}
                             {% if u.id != current_user.uid %}
                             <button type="button"
                                     hx-post="/ui/api/admin/users/{{ u.id }}/deactivate"
-                                    hx-confirm="User '{{ u.display_name }}' ({{ u.email }}) wirklich deaktivieren?"
+                                    hx-confirm="Benutzer '{{ u.display_name }}' ({{ u.email }}) wirklich deaktivieren?"
                                     hx-target="#user-row-{{ u.id }}"
-                                    hx-swap="outerHTML"
+                                    hx-swap="delete"
                                     class="text-xs text-red-700 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 bg-transparent border-0 cursor-pointer underline">Deaktivieren</button>
                             {% endif %}
                         </div>
                         {% if u.auth_method == 'password' %}
                         <form id="pw-form-{{ u.id }}" class="hidden mt-2 flex gap-2"
                               hx-post="/ui/api/admin/users/{{ u.id }}/password"
-                              hx-target="#toast" hx-swap="innerHTML">
+                              hx-target="#toast" hx-swap="none">
                             <input type="password" name="password" required minlength="12"
-                                   placeholder="Neues Passwort"
+                                   aria-label="Neues Passwort für {{ u.display_name }}" placeholder="Neues Passwort"
                                    class="flex-1 px-2 py-1 border border-zinc-300 dark:border-zinc-600 rounded bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
                             <button type="submit"
                                     class="px-2 py-1 text-xs text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded cursor-pointer border-0">Setzen</button>
@@ -111,19 +111,22 @@
     </div>
 </div>
 
+</div>
 <script nonce="{{ csp_nonce }}">
-function togglePwForm(userId) {
-    const form = document.getElementById('pw-form-' + userId);
-    if (form) form.classList.toggle('hidden');
-}
-document.body.addEventListener('htmx:afterRequest', function(evt) {
-    const toast = document.getElementById('toast');
-    if (!toast) return;
-    if (evt.detail.xhr && evt.detail.xhr.responseText) {
-        toast.textContent = evt.detail.xhr.responseText;
-        toast.className = evt.detail.xhr.status < 400
-            ? 'text-green-600 dark:text-green-400 text-sm mb-4'
-            : 'text-red-600 dark:text-red-400 text-sm mb-4';
+document.addEventListener("click", event => {
+    const button = event.target.closest("[data-password-toggle]");
+    if (!button) return;
+    const form = document.getElementById(button.getAttribute("aria-controls"));
+    button.ariaExpanded = String(!form.classList.toggle("hidden"));
+});
+document.addEventListener("htmx:beforeSwap", event => {
+    const {target, xhr} = event.detail;
+    if (target.id === "admin-users" && [400, 409].includes(xhr.status)) {
+        const page = new DOMParser().parseFromString(xhr.responseText, "text/html");
+        const toast = document.getElementById("toast");
+        toast.textContent = page.querySelector("#admin-users [role=alert]")?.textContent || "Benutzer konnte nicht angelegt werden.";
+    } else if (target.id === "toast" || target.id.startsWith("user-row-")) {
+        document.getElementById("toast").textContent = xhr.responseText;
     }
 });
 </script>

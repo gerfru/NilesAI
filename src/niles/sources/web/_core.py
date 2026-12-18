@@ -432,7 +432,7 @@ def _safe_settings_dict(settings: "Settings") -> dict:
         "evolution_api_key": "********",
         "caldav_url (Legacy)": settings.caldav_url,
         "caldav_user (Legacy)": settings.caldav_user,
-        "caldav_password (Legacy)": "********" if settings.caldav_password else "(not set)",
+        "caldav_password (Legacy)": "********" if settings.caldav_password else "(nicht gesetzt)",
     }
 
     briefing = {

@@ -231,12 +231,16 @@ class EventStore:
         )
 
     async def overlapping_for_user(
-        self, date_from: datetime, date_to: datetime, user_id: int, limit: int, offset: int = 0
+        self, date_from: datetime, date_to: datetime, user_id: int, limit: int, offset: int, now: datetime
     ) -> Sequence[Mapping]:
         """Timed events use local boundaries; iCal DATE values are encoded as midnight UTC."""
         return await self.pool.fetch(
             """
-            SELECT e.summary, e.dtstart, e.all_day, cs.name AS calendar_name
+            SELECT e.summary, e.dtstart, e.dtend, e.all_day, cs.name AS calendar_name,
+                   (NOT COALESCE(e.all_day, false) AND e.dtend IS NOT NULL
+                    AND e.dtend > e.dtstart AND e.dtend <= $8) AS finished,
+                   MIN(e.dtstart) FILTER (WHERE NOT COALESCE(e.all_day, false) AND e.dtstart > $8)
+                       OVER () AS next_start
             FROM events e
             JOIN calendar_sources cs ON e.source_id = cs.id
             WHERE cs.user_id = $1 AND cs.enabled
@@ -244,7 +248,7 @@ class EventStore:
               AND (CASE WHEN e.dtend > e.dtstart THEN e.dtend
                         ELSE e.dtstart + interval '1 microsecond' END)
                     > CASE WHEN e.all_day THEN $4::timestamptz ELSE $2::timestamptz END
-            ORDER BY e.all_day DESC NULLS LAST, e.dtstart ASC, e.summary ASC, e.id ASC
+            ORDER BY finished, e.all_day DESC NULLS LAST, e.dtstart ASC, e.summary ASC, e.id ASC
             LIMIT $6 OFFSET $7
             """,
             user_id,
@@ -254,4 +258,5 @@ class EventStore:
             date_to.replace(tzinfo=UTC),
             limit,
             offset,
+            now,
         )

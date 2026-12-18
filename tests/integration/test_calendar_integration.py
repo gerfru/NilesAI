@@ -11,6 +11,28 @@ from niles.event_store import EventStore, EventWriteError
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 
+async def test_today_orders_before_paging_and_marks_parallel_starts(
+    db_conn, pool_in_tx, seed_calendar_source, seed_user
+):
+    store = EventStore(pool_in_tx)
+    day = datetime(2026, 3, 29, tzinfo=timezone.utc)
+    now = day + timedelta(hours=12)
+    await db_conn.execute(
+        """
+        INSERT INTO events (summary, dtstart, dtend, all_day, source_id)
+        SELECT 'Past', $1::timestamptz - interval '1 hour', $1, false, $2::int FROM generate_series(1, 22)
+        UNION ALL SELECT 'Parallel', $1 + interval '1 hour', $1 + interval '2 hours', false, $2
+            FROM generate_series(1, 2)
+        UNION ALL SELECT 'Later', $1 + interval '3 hours', NULL, false, $2
+        """,
+        now,
+        seed_calendar_source,
+    )
+    rows = await store.overlapping_for_user(day, day + timedelta(days=1), seed_user, 3, 1, now)
+    assert [(r["summary"], r["finished"]) for r in rows] == [("Parallel", False), ("Later", False), ("Past", True)]
+    assert all(r["next_start"] == now + timedelta(hours=1) for r in rows)
+
+
 class TestCalendarWrites:
     async def test_series_rollback_and_empty_window(self, db_conn, pool_in_tx, seed_calendar_source):
         store = EventStore(pool_in_tx)
