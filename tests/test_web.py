@@ -578,7 +578,13 @@ class TestWorkspace:
         now = datetime.now(UTC)
         events.sync_status_for_user.return_value = {"oldest_sync": now, "incomplete": False}
         events.overlapping_for_user.return_value = [
-            {"summary": "<private>", "all_day": True, "dtstart": now, "calendar_name": "Office", "finished": False}
+            {
+                "summary": "<private>",
+                "all_day": True,
+                "dtstart": now,
+                "calendar_name": "https://calendar.example.org/private-calendar-path",
+                "finished": False,
+            }
         ]
         credentials = AsyncMock()
         credentials.get_credentials.return_value = {"api_url": "https://tasks.example", "api_token": "secret-token"}
@@ -597,6 +603,7 @@ class TestWorkspace:
         calendar = await client.get("today/calendar")
         assert "Synchronisiert" in calendar.text and "Ganztägig" in calendar.text
         assert "&lt;private&gt;" in calendar.text
+        assert "private-calendar-path" not in calendar.text
         assert (await client.get("today/tasks?page=0")).status_code == 422
 
     async def test_archive_uses_injected_store_and_signed_owner(self):
@@ -1043,6 +1050,7 @@ class TestSettingsEndpoints:
 
     async def test_settings_page_masks_passwords(self):
         settings = _make_settings(carddav_password="secret123", caldav_password="secret456")
+        settings.caldav_url = "https://dav.example.org/private-path"
         request = _make_request(
             cookies={SESSION_COOKIE_NAME: _make_session_token()},
             settings=settings,
@@ -1055,6 +1063,7 @@ class TestSettingsEndpoints:
         body = response.body.decode()
         assert "secret123" not in body
         assert "secret456" not in body
+        assert "dav.example.org" in body and "private-path" not in body
         assert "********" in body
 
     async def test_settings_page_shows_not_set_for_empty_passwords(self):

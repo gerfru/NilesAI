@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, SignatureExpired
 
 from niles.types import ChatInfo
+from ._source_display import source_host
 
 if TYPE_CHECKING:
     from niles.chat_store import ChatStore
@@ -430,7 +431,7 @@ def _safe_settings_dict(settings: "Settings") -> dict:
         "postgres_password": "********",
         "evolution_api_url": settings.evolution_api_url,
         "evolution_api_key": "********",
-        "caldav_url (Legacy)": settings.caldav_url,
+        "CalDAV-Server (Legacy)": source_host(settings.caldav_url) or "–",
         "caldav_user (Legacy)": settings.caldav_user,
         "caldav_password (Legacy)": "********" if settings.caldav_password else "(nicht gesetzt)",
     }

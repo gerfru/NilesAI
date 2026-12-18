@@ -13,6 +13,7 @@ from ._core import (
     templates,
 )
 from ._deps import SessionDep, CardDAV, Contacts
+from ._source_display import display_sources, source_error
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ async def _contacts_status_ctx(manager: CardDAV, contacts_action: Contacts, user
     stats = await contacts_action.get_sync_status(user_id=user_id)
 
     return {
-        "sources": sources,
+        "sources": display_sources(sources),
         "contact_count": stats["cnt"],
         "last_sync": stats["last_sync"],
         "carddav_error": None,
@@ -68,19 +69,20 @@ async def contacts_connect(
     error_message = None
     try:
         await contacts_action.connect(url, username, password, user_id=user["uid"])
-    except (ConnectionError, ValueError) as e:
-        error_message = str(e)
+    except ValueError as e:
+        error_message = source_error(e)
+    except ConnectionError:
+        error_message = "Verbindung fehlgeschlagen. Bitte Adresse und Zugangsdaten prüfen."
     except Exception:
-        logger.exception("Failed to connect CardDAV source")
-        error_message = "Verbindung fehlgeschlagen. Details siehe Logs."
+        logger.error("Failed to connect CardDAV source")
+        error_message = "Verbindung fehlgeschlagen. Bitte erneut versuchen."
 
     ctx = await _contacts_status_ctx(manager, contacts_action, user["uid"])
     ctx["carddav_error"] = error_message
-    return templates.TemplateResponse(
-        request,
-        "fragments/carddav_status.html",
-        ctx,
-    )
+    response = templates.TemplateResponse(request, "fragments/carddav_status.html", ctx)
+    if error_message is None:
+        response.headers["HX-Trigger"] = "sourceAdded"
+    return response
 
 
 @router.post("/api/contacts/{source_id}/disconnect", response_class=HTMLResponse)
@@ -94,11 +96,14 @@ async def contacts_disconnect(
     assert user is not None
 
     try:
-        await contacts_action.disconnect(source_id, user_id=user["uid"])
+        removed = await contacts_action.disconnect(source_id, user_id=user["uid"])
     except Exception:
-        logger.exception("Failed to disconnect CardDAV source %d", source_id)
+        logger.error("Failed to disconnect CardDAV source %d", source_id)
+        removed = False
 
     ctx = await _contacts_status_ctx(manager, contacts_action, user["uid"])
+    if not removed:
+        ctx["carddav_error"] = "Kontaktquelle konnte nicht entfernt werden."
     return templates.TemplateResponse(
         request,
         "fragments/carddav_status.html",
@@ -117,11 +122,14 @@ async def contacts_sync(
     assert user is not None
 
     try:
-        await manager.sync_source(source_id, user_id=user["uid"])
+        count = await manager.sync_source(source_id, user_id=user["uid"])
     except Exception:
-        logger.exception("Manual CardDAV sync failed for source %d", source_id)
+        logger.error("Manual CardDAV sync failed for source %d", source_id)
+        count = None
 
     ctx = await _contacts_status_ctx(manager, contacts_action, user["uid"])
+    if count is None:
+        ctx["carddav_error"] = "Kontakte konnten nicht synchronisiert werden. Bitte Verbindung prüfen."
     return templates.TemplateResponse(
         request,
         "fragments/carddav_status.html",

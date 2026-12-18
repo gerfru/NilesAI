@@ -1,47 +1,43 @@
 <div id="calendar-sources-list">
     {% if error is defined and error %}
-    <p class="text-sm text-red-500 dark:text-red-400 py-2 mb-2">{{ error }}</p>
+    <p role="alert" class="text-sm text-red-500 dark:text-red-400 py-2 mb-2">{{ error }}</p>
     {% endif %}
     {% for src in sources %}
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between py-3 border-b border-zinc-100 dark:border-zinc-700 last:border-0 gap-2">
-        <div class="flex items-start gap-3 flex-1 min-w-0">
+        <div class="source-info flex-1 min-w-0">
             {% if src.source_type == 'caldav' %}
-            <svg class="w-5 h-5 mt-0.5 shrink-0 text-zinc-700 dark:text-zinc-200" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+            <svg aria-hidden="true" class="w-5 h-5 mt-0.5 shrink-0 text-zinc-700 dark:text-zinc-200" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5m-9-6h.008v.008H12v-.008zM12 15h.008v.008H12V15zm0 2.25h.008v.008H12v-.008zM9.75 15h.008v.008H9.75V15zm0 2.25h.008v.008H9.75v-.008zM7.5 15h.008v.008H7.5V15zm0 2.25h.008v.008H7.5v-.008zm6.75-4.5h.008v.008h-.008v-.008zm0 2.25h.008v.008h-.008V15zm0 2.25h.008v.008h-.008v-.008zm2.25-4.5h.008v.008H16.5v-.008zm0 2.25h.008v.008H16.5V15z"/>
             </svg>
             {% else %}
-            <svg class="w-5 h-5 mt-0.5 shrink-0 text-zinc-400 dark:text-zinc-500" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+            <svg aria-hidden="true" class="w-5 h-5 mt-0.5 shrink-0 text-zinc-400 dark:text-zinc-500" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m9.86-4.072a4.5 4.5 0 00-1.242-7.244l-4.5-4.5a4.5 4.5 0 00-6.364 6.364L4.34 8.374" />
             </svg>
             {% endif %}
             <div class="min-w-0">
-                <div class="flex items-center gap-2 mb-0.5">
-                    <span class="text-sm font-medium text-zinc-700 dark:text-zinc-300 truncate">{{ src.name }}</span>
-                    <span class="text-[0.6rem] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider
-                        {% if src.source_type == 'caldav' %}bg-zinc-100 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300
-                        {% else %}bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-400{% endif %}">{{ src.source_type }}</span>
-                    {% if src.writable %}
-                    <span class="text-[0.6rem] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300 font-semibold uppercase tracking-wider">R/W</span>
-                    {% endif %}
+                <strong class="text-sm font-medium">{{ src.name }}</strong>
+                <div class="text-xs text-zinc-500">
+                    {% if src.host %}{{ src.host }} · {% endif %}
+                    {{ 'CalDAV' if src.source_type == 'caldav' else 'ICS' }} · {{ 'Lesen und Schreiben' if src.writable else 'Nur lesen' }}
                 </div>
-                <span class="text-xs text-zinc-400 dark:text-zinc-500 block truncate">{{ src.url }}</span>
-                {% if src.last_synced %}
-                <span class="text-xs text-green-600 dark:text-green-400">Letzter Sync: {{ src.last_synced.strftime('%d.%m.%Y %H:%M') }}</span>
-                {% endif %}
                 {% if src.last_error %}
-                <span class="text-xs text-red-500 block truncate">Fehler: {{ src.last_error }}</span>
+                <p role="status" class="text-xs text-red-700 dark:text-red-400">{{ src.last_error }}</p>
+                {% elif src.last_synced %}
+                <span class="text-xs text-green-600 dark:text-green-400">Letzter Abgleich: {{ src.last_synced.strftime('%d.%m.%Y %H:%M') }}</span>
                 {% endif %}
             </div>
         </div>
         <div class="flex gap-1.5 sm:ml-3 shrink-0 ml-8">
             <button hx-post="/ui/api/calendar/sources/{{ src.id }}/sync"
+                    aria-label="Synchronisieren: {{ src.name }}"
                     hx-target="#calendar-sources-container"
                     hx-swap="innerHTML"
                     class="px-2.5 py-1 text-xs text-zinc-700 dark:text-zinc-200 border border-zinc-300 dark:border-zinc-500 rounded-lg bg-transparent hover:bg-zinc-50 dark:hover:bg-zinc-700 cursor-pointer transition-colors duration-150">Sync</button>
             <button hx-delete="/ui/api/calendar/sources/{{ src.id }}"
                     hx-target="#calendar-sources-container"
                     hx-swap="innerHTML"
-                    hx-confirm="'{{ src.name }}' und alle zugehoerigen Termine loeschen?"
+                    aria-label="Entfernen: {{ src.name }}"
+                    hx-confirm="„{{ src.name }}“ und alle zugehörigen Termine löschen?"
                     class="px-2.5 py-1 text-xs text-red-600 dark:text-red-400 border border-red-300 dark:border-red-600 rounded-lg bg-transparent hover:bg-red-50 dark:hover:bg-zinc-700 cursor-pointer transition-colors duration-150">Entfernen</button>
         </div>
     </div>
@@ -52,7 +48,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5"/>
         </svg>
         <p class="text-sm">Keine Kalenderquellen konfiguriert.</p>
-        <p class="text-xs mt-1">ICS-URL oder CalDAV-Server oben hinzufuegen.</p>
+        <p class="text-xs mt-1">ICS-URL oder CalDAV-Server oben hinzufügen.</p>
     </div>
     {% endif %}
 </div>

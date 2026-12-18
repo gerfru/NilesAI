@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 
 from ._core import _ensure_csrf_cookie, _require_auth_page, _workspace_context, router, templates
 from ._deps import ActiveSettings, SessionDep, Today, WorkspaceDep
+from ._source_display import source_name
 
 _DAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 _MONTHS = (
@@ -85,6 +86,9 @@ async def today_section(
     now = datetime.now(overview.tz)
     load = overview.calendar if section == "calendar" else overview.tasks
     data = await load(user["uid"], now, page)
+    if section == "calendar":
+        for event in data["events"] + data.get("past", []):
+            event["calendar_name"] = source_name(event["calendar_name"], "Kalender")
     return templates.TemplateResponse(
         request,
         "fragments/today_section.html",
