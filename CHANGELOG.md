@@ -2,6 +2,76 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.18](https://github.com/gerfru/NilesAI/compare/niles-core-v0.2.17...niles-core-v0.2.18) (2026-12-18)
+
+
+### Features
+
+* **agent:** budget web context and preserve multi-step tool workflows ([#284](https://github.com/gerfru/NilesAI/issues/284)) ([52526c4](https://github.com/gerfru/NilesAI/commit/52526c439aa3d6fb83b21ec3dff58904f97e9855))
+* **chat:** collapsible sidebar drawer, inline rename, states & a11y ([#288](https://github.com/gerfru/NilesAI/issues/288)) ([2eafed0](https://github.com/gerfru/NilesAI/commit/2eafed08f1778abcb82625a79e15c9398ca174e7))
+* **chat:** named multi-chat threads (Phase A) ([#287](https://github.com/gerfru/NilesAI/issues/287)) ([bbb85b2](https://github.com/gerfru/NilesAI/commit/bbb85b23f9b8e0b995c5231ee4e149e5f1051ceb))
+* **llm:** toggleable model thinking (reasoning) with GUI switch ([#274](https://github.com/gerfru/NilesAI/issues/274)) ([ce0de36](https://github.com/gerfru/NilesAI/commit/ce0de362ee77be5eb1408022055ee298e5fb0253))
+* Niles-Workspace mit Heute, dauerhaften Quellen und Aktionsbestätigungen ([#316](https://github.com/gerfru/NilesAI/issues/316)) ([61238bc](https://github.com/gerfru/NilesAI/commit/61238bc53e04e9c0c16be35a19cf27310a069dd4))
+* **projects:** group chats into projects with custom instructions (Phase B) ([#289](https://github.com/gerfru/NilesAI/issues/289)) ([abd51ea](https://github.com/gerfru/NilesAI/commit/abd51eaeb4f6ba67573d1b7050ebeb4d9986d656))
+* **projects:** group workspace data and persist project pins ([#290](https://github.com/gerfru/NilesAI/issues/290)) ([828693f](https://github.com/gerfru/NilesAI/commit/828693fd0e4ddaf1d29d46a016fa0613990f0751))
+* **search:** persist web toggle and distinguish public from personal queries ([#279](https://github.com/gerfru/NilesAI/issues/279)) ([e41b2ba](https://github.com/gerfru/NilesAI/commit/e41b2ba03d4d9766e6febe997e20832808284e78))
+* **search:** recency ranking, dedup, and source citations ([#275](https://github.com/gerfru/NilesAI/issues/275)) ([4f39383](https://github.com/gerfru/NilesAI/commit/4f393831ce41a6758b7e9575622133b2fca12407))
+* **search:** replace SearXNG with Brave LLM Context API ([#282](https://github.com/gerfru/NilesAI/issues/282)) ([d56ac62](https://github.com/gerfru/NilesAI/commit/d56ac62ec332ad067b592ea8752ced0345603808))
+* **search:** rerank SearXNG results with Ollama and fall back to date ordering ([#278](https://github.com/gerfru/NilesAI/issues/278)) ([6acd424](https://github.com/gerfru/NilesAI/commit/6acd4241823ca12dd16cffcdaeb80833d698b2e1))
+* **search:** resolve citations in web chat and WhatsApp messages ([#285](https://github.com/gerfru/NilesAI/issues/285)) ([0775dd9](https://github.com/gerfru/NilesAI/commit/0775dd98d913069fafc4d37c285691c1e00a06a0))
+* unify account pages and refine the Today and chat workspace ([#319](https://github.com/gerfru/NilesAI/issues/319)) ([947e293](https://github.com/gerfru/NilesAI/commit/947e293e53311bbea4ef7dbf753cae776151bd1d))
+* **web:** add workspace search, project dialogs and reversible chat moves ([#292](https://github.com/gerfru/NilesAI/issues/292)) ([2a5f9fd](https://github.com/gerfru/NilesAI/commit/2a5f9fdbc0a3f8119e41b66f1dd3c24941269367))
+* **web:** unify project and chat navigation in a responsive workspace ([#293](https://github.com/gerfru/NilesAI/issues/293)) ([5f07591](https://github.com/gerfru/NilesAI/commit/5f07591eff6498fa74a3098ed696a27257a183c5))
+* **web:** validate workspace targets and stream the first project message ([#291](https://github.com/gerfru/NilesAI/issues/291)) ([6086434](https://github.com/gerfru/NilesAI/commit/608643444a0a2d1f047194405ff4301d744a23bb))
+
+
+### Bug Fixes
+
+* **carddav:** persist each contact and its phones atomically ([#294](https://github.com/gerfru/NilesAI/issues/294)) ([11c5a6c](https://github.com/gerfru/NilesAI/commit/11c5a6ccaeb55fb6c3c9a3dc6d89d71285b1a7c7))
+* **chat:** echo the sent message optimistically instead of after the response ([#315](https://github.com/gerfru/NilesAI/issues/315)) ([7774b3a](https://github.com/gerfru/NilesAI/commit/7774b3a5676aa03958f8d2ab9e589d601c86726c))
+* **notion:** activate saved connections only on restart ([#299](https://github.com/gerfru/NilesAI/issues/299)) ([52014bd](https://github.com/gerfru/NilesAI/commit/52014bdc15b4d953d2c46db6016cdbebc09fe447))
+* **notion:** drain a single shared sync job before clearing the index ([#300](https://github.com/gerfru/NilesAI/issues/300)) ([0956fc0](https://github.com/gerfru/NilesAI/commit/0956fc0ea22767268979cd2de5d90fbef07db1b2))
+* **notion:** retain cleanup state until index removal commits ([#301](https://github.com/gerfru/NilesAI/issues/301)) ([4487ef5](https://github.com/gerfru/NilesAI/commit/4487ef50ead98261096312252146c13e40546ed2))
+* Private Quelladressen ausblenden und Lesebreite im Chat vereinheitlichen ([#320](https://github.com/gerfru/NilesAI/issues/320)) ([bafa078](https://github.com/gerfru/NilesAI/commit/bafa078649c586dfd635941de82933a2569c4032))
+* **settings:** separate pending integration overrides from live settings ([#298](https://github.com/gerfru/NilesAI/issues/298)) ([8db656d](https://github.com/gerfru/NilesAI/commit/8db656d3e9a3cc455d3e78adc2eea1126df76027))
+* **signal:** Listener nur beim Start aktivieren ([#302](https://github.com/gerfru/NilesAI/issues/302)) ([ae455a2](https://github.com/gerfru/NilesAI/commit/ae455a2517e97dad0410c6042e193f5bd2c8da31))
+* **signal:** restore rootless startup and handle linked accounts in API 0.102 ([#314](https://github.com/gerfru/NilesAI/issues/314)) ([2acd2dd](https://github.com/gerfru/NilesAI/commit/2acd2dd72e0fedf36e51800038780058b5466a57))
+* **startup:** Alembic-Stand bei Start und Readiness prüfen ([#296](https://github.com/gerfru/NilesAI/issues/296)) ([16281da](https://github.com/gerfru/NilesAI/commit/16281da692bd03c394e2cb1742756947620be922))
+* **startup:** Hintergrundjobs vor Clients und Pool beenden ([#297](https://github.com/gerfru/NilesAI/issues/297)) ([7050bd4](https://github.com/gerfru/NilesAI/commit/7050bd4b6fea9ea3fb882ae0c5389cc6afcaeee7))
+
+
+### Code Refactoring
+
+* **agent:** reduce system prompt and tool definition overhead ([#283](https://github.com/gerfru/NilesAI/issues/283)) ([c72e94b](https://github.com/gerfru/NilesAI/commit/c72e94b7fbba7c06ea8a9be0ff32ff6d43e2ac85))
+* **calendar:** move source queries and atomic series writes into EventStore ([#306](https://github.com/gerfru/NilesAI/issues/306)) ([b77af78](https://github.com/gerfru/NilesAI/commit/b77af784cbb70c4224020633019a5de076a396ab))
+* **contacts:** isolate CardDAV source and briefing queries in stores ([#305](https://github.com/gerfru/NilesAI/issues/305)) ([afa0399](https://github.com/gerfru/NilesAI/commit/afa0399426888d25942a3ae86afdd46fd6718424))
+* **notion:** share NotionStore across sync, embedding and retrieval ([#307](https://github.com/gerfru/NilesAI/issues/307)) ([2493f3d](https://github.com/gerfru/NilesAI/commit/2493f3dfaac56c733db8f438872fd658e789c6a7))
+* **startup:** trim shared context and restore the PR size limit ([#313](https://github.com/gerfru/NilesAI/issues/313)) ([76f6d42](https://github.com/gerfru/NilesAI/commit/76f6d428a4f842ab03bc4d8291566183a57ee40e))
+* **web:** inject chat, project navigation and stream dependencies ([#309](https://github.com/gerfru/NilesAI/issues/309)) ([2487b9e](https://github.com/gerfru/NilesAI/commit/2487b9e446555bc57308d6d36f4658ab61b7c77e))
+* **web:** inject service dependencies and isolate database errors in stores ([#310](https://github.com/gerfru/NilesAI/issues/310)) ([f57e1d7](https://github.com/gerfru/NilesAI/commit/f57e1d769ed2b443ad8f9e2168818220ad3b981d))
+* **web:** inject session guards, admin, OAuth and API dependencies ([#312](https://github.com/gerfru/NilesAI/issues/312)) ([c63f80a](https://github.com/gerfru/NilesAI/commit/c63f80a5ac290f8fe852e04d419a2acfee3c0863))
+* **web:** inject settings, Notion and Signal dependencies ([#308](https://github.com/gerfru/NilesAI/issues/308)) ([2c094f0](https://github.com/gerfru/NilesAI/commit/2c094f014177607e7bd181c29539e6b6010210ac))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.16 ([#281](https://github.com/gerfru/NilesAI/issues/281)) ([8521482](https://github.com/gerfru/NilesAI/commit/8521482ccc38edf3ad20e5a8edea6ec8d7b13944))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.17 ([#286](https://github.com/gerfru/NilesAI/issues/286)) ([b52ab10](https://github.com/gerfru/NilesAI/commit/b52ab106a64c6ae90a97177ce98a4a8b78ba88a8))
+* **deps:** update langfuse/langfuse docker tag to v4.100.0 ([#295](https://github.com/gerfru/NilesAI/issues/295)) ([3ff1a07](https://github.com/gerfru/NilesAI/commit/3ff1a072664574b4d3ea87ea9849fbdb2f33439a))
+* **deps:** update langfuse/langfuse docker tag to v4.99.0 ([#276](https://github.com/gerfru/NilesAI/issues/276)) ([38dfd1d](https://github.com/gerfru/NilesAI/commit/38dfd1d72f02b92edd51014496dcfc6de51e6b88))
+* group release, scanner and Tailwind configuration outside the root ([#311](https://github.com/gerfru/NilesAI/issues/311)) ([19f49df](https://github.com/gerfru/NilesAI/commit/19f49dfd67a6da61aa91d3fcd2c0670b614d1e33))
+
+
+### CI/CD
+
+* warn on oversized labeled architecture refactors only ([#304](https://github.com/gerfru/NilesAI/issues/304)) ([ebd0a4a](https://github.com/gerfru/NilesAI/commit/ebd0a4a579af9924a8eb2f0a3005dc794cd4cf83))
+
+
+### Tests
+
+* **architecture:** guard runtime imports, router dependencies and SQL boundaries ([#303](https://github.com/gerfru/NilesAI/issues/303)) ([938f240](https://github.com/gerfru/NilesAI/commit/938f24081c2d9f1904b6e5fd0fe6173569a1e95c))
+* **search:** add opt-in local Ollama benchmark for first-round routing ([#280](https://github.com/gerfru/NilesAI/issues/280)) ([54ee032](https://github.com/gerfru/NilesAI/commit/54ee0324c9680987d75e0da10fad0008e7bd94d6))
+
 ## [0.2.17](https://github.com/gerfru/NilesAI/compare/niles-core-v0.2.16...niles-core-v0.2.17) (2026-12-15)
 
 
