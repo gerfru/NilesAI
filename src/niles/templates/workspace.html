@@ -8,8 +8,12 @@
             <button data-sidebar-close class="md:hidden" aria-label="Navigation schließen">×</button>
         </div>
         <button class="ws-primary my-2" hx-post="/ui/api/chats" aria-label="Neuer Chat ohne Projekt">＋ Neuer Chat</button>
-        <a href="/ui/today" class="ws-link" {% if active_page == 'today' %}aria-current="page"{% endif %}>Heute</a>
-        <button data-search class="ws-link text-left flex justify-between">Suchen <kbd>⌘/Strg K</kbd></button>
+        <a href="/ui/today" class="ws-link ws-nav" {% if active_page == 'today' %}aria-current="page"{% endif %}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>Heute
+        </a>
+        <button data-search class="ws-link ws-nav">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Suchen <kbd class="ml-auto">⌘/Strg K</kbd>
+        </button>
         {% include "fragments/chat_list.html" %}
         <div class="border-t border-zinc-200 dark:border-zinc-700 pt-1">
             <div class="flex flex-wrap">
@@ -18,16 +22,10 @@
                 <a class="ws-link" href="/ui/chat?channel=signal">Signal</a>
                 {% endfor %}
             </div>
-            <div class="ws-row">
-                <a class="truncate flex-1" href="/ui/settings" aria-label="Einstellungen für {{ user.display_name }}">⚙ {{ user.display_name or 'Einstellungen' }}</a>
-                <button data-theme-toggle aria-label="Farbschema wechseln">◑</button>
-                <button hx-post="/ui/logout" hx-swap="none">Abmelden</button>
-            </div>
-            <div class="flex justify-between text-xs px-2">
-                <a href="/ui/legal">Rechtliches</a>
-                <a href="/ui/legal#8-ai-disclosure-eu-ai-act-52">KI-gesteuert</a>
-                <a href="https://github.com/gerfru/NilesAI" target="_blank" rel="noopener">Quellcode</a>
-            </div>
+            <button class="ws-link ws-nav w-full" data-profile aria-haspopup="dialog" aria-controls="profile">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>
+                <span class="truncate">{{ user.display_name or 'Profil' }}</span><span class="ml-auto" aria-hidden="true">···</span>
+            </button>
         </div>
     </aside>
     <main id="main-content" class="min-w-0 flex-1 flex flex-col">
@@ -42,6 +40,8 @@
                     <button data-project-menu="{{ project.id }}" aria-label="Projektaktionen">···</button>
                 {% elif active_page == 'today' %}
                     <h1 class="font-semibold">Heute</h1>
+                {% elif active_page in ('settings', 'admin') %}
+                    <h1 class="font-semibold">{{ 'Einstellungen' if active_page == 'settings' else 'Benutzerverwaltung' }}</h1>
                 {% elif active_page == 'projects' %}
                     <h1 class="font-semibold">Alle Projekte</h1>
                 {% else %}

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The authenticated Today workspace."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -10,6 +10,40 @@ from fastapi.responses import HTMLResponse
 
 from ._core import _ensure_csrf_cookie, _require_auth_page, _workspace_context, router, templates
 from ._deps import ActiveSettings, SessionDep, Today, WorkspaceDep
+
+_DAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+_MONTHS = (
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+)
+
+
+def _heading(now: datetime) -> dict[str, str | int]:
+    if 5 <= now.hour < 11:
+        greeting = "Guten Morgen"
+    elif 11 <= now.hour < 18:
+        greeting = "Guten Tag"
+    elif now.hour >= 18:
+        greeting = "Guten Abend"
+    else:
+        greeting = "Hallo"
+    boundary = next(hour for hour in (5, 11, 18, 24) if hour > now.hour)
+    change = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(hours=boundary)
+    return {
+        "heading_seconds": int((change.timestamp() - now.timestamp())) + 1,
+        "greeting": greeting,
+        "date_label": f"{_DAYS[now.weekday()]}, {now.day}. {_MONTHS[now.month - 1]} {now.year}",
+    }
 
 
 @router.get("/today", response_class=HTMLResponse)
@@ -29,7 +63,7 @@ async def today_page(
     response = templates.TemplateResponse(
         request,
         "today.html",
-        {**context, "active_page": "today", "today": now},
+        {**context, **_heading(now), "active_page": "today", "today": now},
     )
     _ensure_csrf_cookie(request, response)
     response.headers["Cache-Control"] = "no-store"

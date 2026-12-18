@@ -6,7 +6,7 @@
 <div class="flex items-center gap-3 py-2">
     <span class="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
         <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
-        Verbunden{% if vikunja_project_count %} ({{ vikunja_project_count }} Projekte){% endif %}
+        Verbunden{% if vikunja_project_count %} ({{ vikunja_project_count }} {{ 'Projekt' if vikunja_project_count == 1 else 'Projekte' }}){% endif %}
     </span>
 </div>
 <form hx-post="/ui/api/vikunja/disconnect"

@@ -279,6 +279,7 @@
         const b = event.target.closest("button");
         if (!b) return;
         const d = b.dataset;
+        if ("profile" in d) show($("#profile"));
         if ("expand" in d) expand(b, b.ariaExpanded !== "true");
         if ("dismiss" in d) notice("");
         if ("undo" in d) undo?.();

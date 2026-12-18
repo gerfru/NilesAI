@@ -12,7 +12,7 @@ from itsdangerous import URLSafeTimedSerializer
 
 from niles.config import Settings
 from niles.user_store import UserUnavailable
-from niles.sources.web._deps import SessionAuth, get_admin, get_calendar, get_settings, get_users
+from niles.sources.web._deps import SessionAuth, Workspace, get_admin, get_calendar, get_settings, get_users
 from niles.sources.web._admin import (
     admin_create_user,
     admin_deactivate_user,
@@ -84,6 +84,9 @@ def _req(*, cookies=None, headers=None, db_user=None, **state_kw):
     r.app.state.settings_store = AsyncMock()
     r.app.state.settings_action = AsyncMock()
     r.app.state.admin_action = AsyncMock()
+    r.workspace = Workspace(AsyncMock(), AsyncMock(), r.app.state.settings, False)
+    r.workspace.chats.list_for_user.return_value = []
+    r.workspace.projects.list_for_user.return_value = []
     user_store = AsyncMock()
     user_store.get_by_id.return_value = db_user
     r.app.state.user_store = user_store
@@ -329,12 +332,12 @@ class TestAdminAuthGuards:
 
     async def test_users_page_rejects_non_admin(self):
         r = _authed()
-        resp = await admin_users_page(r, r.auth, r.app.state.admin_action)
+        resp = await admin_users_page(r, r.auth, r.app.state.admin_action, r.workspace)
         assert resp.status_code == 303
 
     async def test_users_page_rejects_unauthenticated(self):
         r = _noauth()
-        resp = await admin_users_page(r, r.auth, r.app.state.admin_action)
+        resp = await admin_users_page(r, r.auth, r.app.state.admin_action, r.workspace)
         assert resp.status_code == 303
 
     async def test_create_user_rejects_non_admin(self):
@@ -343,6 +346,7 @@ class TestAdminAuthGuards:
             r,
             r.auth,
             r.app.state.admin_action,
+            r.workspace,
             email="x@t.com",
             display_name="X",
             password="pw",  # pragma: allowlist secret
@@ -382,6 +386,7 @@ class TestAdminAuthGuards:
             r,
             r.auth,
             r.app.state.admin_action,
+            r.workspace,
             email="x@t.com",
             display_name="X",
             password="pw123456",  # pragma: allowlist secret

@@ -74,7 +74,8 @@ knowledge base. LLM inference runs locally. Optional integrations send data to e
 ### Web UI
 
 - Chat with SSE streaming, markdown rendering (marked.js + DOMPurify)
-- **Today:** `/ui/today` loads calendar events and due tasks independently. Browse further pages or retry one section without reloading the other. Direct links to `/ui/chat` and projects still work.
+- **Today:** `/ui/today` loads calendar events and due tasks independently. Ongoing and upcoming events precede completed events, which can be expanded on each page. The next start is highlighted for current calendars, including simultaneous events. Browse further pages or retry one section independently. Open your profile at the bottom of the sidebar for settings, theme and sign-out.
+- **Settings:** `/ui/settings` keeps the workspace sidebar and groups connections and daily planning separately. Administrators also see system settings and user management. Opening either page does not create a chat.
 - **Sources:** new web answers retain available Web and Notion references with the answer. These are retrieved references, not fact checks. Older messages are unchanged.
 - **Workspace:** “Neuer Chat” starts outside a project. Open a project and send the first message to start a project chat. Project instructions affect future replies, not access to other chat histories.
 - Use `···` to rename, move, remove or archive a chat. On desktop, drag chats onto projects or “Chats ohne Projekt”. Undo the last move before another action or navigation. Archiving a project keeps its chats without the project instructions.

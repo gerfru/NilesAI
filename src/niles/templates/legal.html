@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Legal Notices - Niles AI{% endblock %}
+{% block title %}Rechtliches – Niles AI{% endblock %}
 {% block content %}
 <div class="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-200 dark:border-zinc-700 p-4 sm:p-6">
     <div id="legal-content" class="prose dark:prose-invert max-w-none text-sm text-zinc-700 dark:text-zinc-300"></div>
@@ -13,6 +13,11 @@
         var el = document.getElementById('legal-content');
         if (typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
             el.innerHTML = DOMPurify.sanitize(marked.parse(raw));
+            const disclosure = [...el.querySelectorAll("h2")].find(h => h.textContent.startsWith("8. AI Disclosure"));
+            if (disclosure) {
+                disclosure.id = "8-ai-disclosure-eu-ai-act-art-52";
+                if (location.hash === "#" + disclosure.id) disclosure.scrollIntoView();
+            }
         } else {
             el.textContent = raw;
         }

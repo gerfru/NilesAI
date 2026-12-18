@@ -1,3 +1,16 @@
+<dialog id="profile" aria-labelledby="profile-title" closedby="any">
+    <button class="float-right ws-icon" data-close aria-label="Schließen">×</button>
+    <h2 id="profile-title">Profil</h2>
+    <a class="ws-link ws-nav" href="/ui/settings" {% if active_page == 'settings' %}aria-current="page"{% endif %}>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Einstellungen
+    </a>
+    <button class="ws-link w-full" data-theme-toggle>Farbschema wechseln</button>
+    <hr class="my-1 border-zinc-200 dark:border-zinc-700">
+    <a class="ws-link" href="/ui/legal">Rechtliches</a>
+    <a class="ws-link" href="/ui/legal#8-ai-disclosure-eu-ai-act-art-52">KI-gesteuert</a>
+    <a class="ws-link" href="https://github.com/gerfru/NilesAI" target="_blank" rel="noopener">Quellcode ↗</a>
+    <button class="ws-link w-full border-t" hx-post="/ui/logout" hx-swap="none">Abmelden</button>
+</dialog>
 <dialog id="actions" aria-labelledby="action-title">
     <button class="float-right ws-icon" data-close aria-label="Schließen">×</button>
     <h2 id="action-title"></h2>

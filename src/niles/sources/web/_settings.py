@@ -17,11 +17,12 @@ from ._core import (
     _require_auth_and_csrf,
     _require_auth_page,
     _safe_settings_dict,
+    _workspace_context,
     router,
     templates,
 )
 
-from ._deps import SessionDep, ActiveSettings, Agent, SettingsService
+from ._deps import SessionDep, ActiveSettings, Agent, SettingsService, WorkspaceDep
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 async def settings_page(
     request: Request,
     auth: SessionDep,
-    settings: ActiveSettings,
+    workspace: WorkspaceDep,
     settings_action: SettingsService,
     error: str = Query(default=""),
 ) -> Response:
@@ -40,6 +41,7 @@ async def settings_page(
         return auth_error
     assert user is not None
 
+    settings = workspace.settings
     safe = _safe_settings_dict(settings)
     pending = {}
     if user.get("is_admin"):
@@ -51,13 +53,12 @@ async def settings_page(
         request,
         "settings.html",
         {
+            **await _workspace_context(workspace, user),
             **safe,
             **safe.get("weather", {}),
             "active_page": "settings",
-            "user": user,
             "restart_required": bool(pending),
             "signal_api_url": bool(settings.signal_api_url),
-            "vikunja_url": settings.vikunja_public_url or "",
         },
     )
     _ensure_csrf_cookie(request, response)

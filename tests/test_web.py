@@ -372,7 +372,7 @@ class TestWebAuth:
     async def test_settings_page_redirects_without_cookie(self):
         request = _make_request(cookies={})
         response = await settings_page(
-            request, request.auth, request.app.state.settings, request.app.state.settings_action
+            request, request.auth, _navigation(request.app.state), request.app.state.settings_action
         )
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/login"
@@ -470,6 +470,35 @@ async def workspace():
 
 
 class TestWorkspace:
+    @pytest.mark.parametrize("admin", [False, True])
+    async def test_settings_and_admin_keep_owner_navigation_without_creating_chat(self, workspace, admin):
+        client, state = workspace
+        state.user_store.get_by_id.return_value = {**_TEST_USER, "is_admin": admin}
+        state.settings_action = AsyncMock()
+        state.settings_action.pending_changes.return_value = {}
+        state.admin_action = AsyncMock()
+        state.admin_action.list_users.return_value = []
+        state.chat_store.list_for_user.return_value = []
+        state.project_store.list_for_user.return_value = []
+
+        settings = await client.get("http://test/ui/settings")
+        assert settings.status_code == 200
+        assert 'id="chat-sidebar"' in settings.text and 'href="/ui/today"' in settings.text
+        assert 'href="#planning"' in settings.text and 'id="planning"' in settings.text
+        assert ('id="system"' in settings.text) == admin
+        assert ('href="/ui/admin/users"' in settings.text) == admin
+        state.chat_store.list_for_user.assert_awaited_once_with(1)
+
+        users = await client.get("http://test/ui/admin/users")
+        if admin:
+            assert users.status_code == 200
+            assert 'id="chat-sidebar"' in users.text and 'id="admin-users"' in users.text
+        else:
+            assert users.status_code == 303
+            state.admin_action.list_users.assert_not_awaited()
+            state.chat_store.list_for_user.assert_awaited_once_with(1)
+        state.chat_store.create.assert_not_awaited()
+
     async def test_notion_metadata_stream_and_owned_history_rendering(self, workspace):
         client, state = workspace
         hit = {"page_url": "https://notion.so/1", "page_title": "<b>Seite</b>", "chunk_text": "private snippet"}
@@ -549,7 +578,7 @@ class TestWorkspace:
         now = datetime.now(UTC)
         events.sync_status_for_user.return_value = {"oldest_sync": now, "incomplete": False}
         events.overlapping_for_user.return_value = [
-            {"summary": "<private>", "all_day": True, "dtstart": now, "calendar_name": "Office"}
+            {"summary": "<private>", "all_day": True, "dtstart": now, "calendar_name": "Office", "finished": False}
         ]
         credentials = AsyncMock()
         credentials.get_credentials.return_value = {"api_url": "https://tasks.example", "api_token": "secret-token"}
@@ -891,12 +920,18 @@ class TestSettingsEndpoints:
         assert "Neustart erforderlich" in response.body.decode()
         await _update(request, key="llm_model", value="new-model")
         assert not active.feature_search and active.llm_model == "new-model"
-        assert "Neustart erforderlich" in (await settings_page(request, request.auth, active, action)).body.decode()
+        assert (
+            "Neustart erforderlich"
+            in (await settings_page(request, request.auth, _navigation(request.app.state), action)).body.decode()
+        )
         restarted = apply_overrides(active, stored)
         assert restarted.feature_search
         assert not await action.pending_changes(restarted)
         await _update(request, key="feature_search", value="false")
-        assert "Neustart erforderlich" not in (await settings_page(request, request.auth, active, action)).body.decode()
+        assert (
+            "Neustart erforderlich"
+            not in (await settings_page(request, request.auth, _navigation(request.app.state), action)).body.decode()
+        )
 
     async def test_update_feature_flag(self):
         settings = _make_settings()
@@ -1013,7 +1048,9 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request, request.auth, settings, request.app.state.settings_action)
+        response = await settings_page(
+            request, request.auth, _navigation(request.app.state), request.app.state.settings_action
+        )
 
         body = response.body.decode()
         assert "secret123" not in body
@@ -1027,10 +1064,12 @@ class TestSettingsEndpoints:
             settings=settings,
         )
 
-        response = await settings_page(request, request.auth, settings, request.app.state.settings_action)
+        response = await settings_page(
+            request, request.auth, _navigation(request.app.state), request.app.state.settings_action
+        )
 
         body = response.body.decode()
-        assert "(not set)" in body
+        assert "(nicht gesetzt)" in body
 
 
 class TestOllamaModelsEndpoint:
@@ -1243,11 +1282,13 @@ class TestAdminEndpoints:
             request,
             request.auth,
             request.app.state.admin_action,
+            _navigation(request.app.state),
             email="new@test.com",
             display_name="New User",
             password="secure1234",
         )
         assert response.status_code == 200
+        assert 'id="admin-users"' in response.body.decode() and 'id="chat-sidebar"' in response.body.decode()
         admin_action.create_user.assert_awaited_once_with("new@test.com", "New User", "secure1234")
 
     async def test_admin_create_user_short_password(self):
@@ -1270,11 +1311,13 @@ class TestAdminEndpoints:
             request,
             request.auth,
             request.app.state.admin_action,
+            _navigation(request.app.state),
             email="x@test.com",
             display_name="X",
             password="short",
         )
         assert response.status_code == 400
+        assert 'id="chat-sidebar"' in response.body.decode() and "mindestens 12 Zeichen" in response.body.decode()
 
     async def test_admin_create_user_duplicate_email(self):
         user_store = AsyncMock()
@@ -1298,11 +1341,13 @@ class TestAdminEndpoints:
             request,
             request.auth,
             request.app.state.admin_action,
+            _navigation(request.app.state),
             email="dup@test.com",
             display_name="Dup",
             password="secure1234",
         )
         assert response.status_code == 409
+        assert 'id="chat-sidebar"' in response.body.decode() and "bereits vergeben" in response.body.decode()
 
     async def test_admin_create_user_rejects_non_admin(self):
         user_store = AsyncMock()
@@ -1320,6 +1365,7 @@ class TestAdminEndpoints:
             request,
             request.auth,
             request.app.state.admin_action,
+            _navigation(request.app.state),
             email="x@test.com",
             display_name="X",
             password="secure1234",

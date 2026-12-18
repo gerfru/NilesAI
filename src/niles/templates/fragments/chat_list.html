@@ -1,6 +1,8 @@
 <nav id="chat-list" aria-label="Projekte und Chats" class="flex-1 overflow-y-auto thin-scrollbar" data-refresh>
     <div class="ws-row">
-        <h2 class="ws-label flex-1">Projekte</h2>
+        <h2 class="ws-label ws-nav flex-1">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>Projekte
+        </h2>
         <button data-create aria-label="Projekt anlegen">＋</button>
     </div>
     {% for p in projects %}
