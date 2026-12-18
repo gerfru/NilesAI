@@ -583,6 +583,36 @@ class TestWhatsAppBehaviour:
 
 
 class TestCalendarBehaviour:
+    async def test_source_fragments_hide_private_fields_and_disambiguate_names(self):
+        r = _authed()
+        manager = r.app.state.calendar_manager
+        url = "https://private-user@dav.example.org:8443/private-path?private-query#private-fragment"
+        manager.get_sources.return_value = [
+            {"id": i, "name": name, "source_type": "ics", "url": url, "last_error": "private-error " + url}
+            for i, name in [(1, url), (2, "private-user@dav.example.org:8443")]
+        ]
+        manager.sync_source.side_effect = TimeoutError(url)
+        added = await calendar_source_add(r, r.auth, manager, "ics", "", url, "", "")
+        assert added.headers["HX-Trigger"] == "sourceAdded"
+        assert manager.add_source.await_args.kwargs["url"] == url
+        manager.add_source.side_effect = ValueError("private-error " + url)
+        rejected = await calendar_source_add(r, r.auth, manager, "ics", "", url, "", "")
+        assert "HX-Trigger" not in rejected.headers
+        synced = await calendar_source_sync(r, r.auth, 1, manager)
+        assert "konnte nicht synchronisiert werden" in synced.body.decode()
+        for response in (
+            added,
+            rejected,
+            synced,
+            await calendar_sources_list(r, r.auth, manager),
+            await calendar_source_remove(r, r.auth, 9, manager),
+        ):
+            body = response.body.decode()
+            assert "private-" not in body and "8443" not in body
+            assert "Abgleich fehlgeschlagen" in body
+            for i in (1, 2):
+                assert f'hx-confirm="„dav.example.org · #{i}“' in body
+
     async def test_sources_list_happy_path(self):
         r = _authed()
         r.app.state.calendar_manager.get_sources.return_value = []
@@ -621,6 +651,31 @@ class TestContactsBehaviour:
         resp = await contacts_status(r, r.auth, r.app.state.carddav_manager, r.app.state.contacts_action)
         assert resp.status_code == 200
 
+    async def test_contact_source_errors_and_urls_are_not_reflected(self):
+        r = _authed()
+        self._wire(r)
+        manager = r.app.state.carddav_manager
+        manager.get_sources.return_value = [
+            {
+                "id": 1,
+                "name": "Team",
+                "url": "https://dav.example.org/private-path",
+                "last_error": "private-error",
+                "auth_user": "private-user",
+            }
+        ]
+        manager.sync_source.side_effect = ConnectionError("private-error")
+        action = r.app.state.contacts_action
+        for response in (
+            await contacts_status(r, r.auth, manager, action),
+            await contacts_sync(r, r.auth, 1, manager, action),
+        ):
+            body = response.body.decode()
+            assert "Team" in body and "Abgleich fehlgeschlagen" in body
+            assert "dav.example.org · CardDAV" in body
+            assert 'aria-label="Trennen: Team"' in body
+            assert "private-" not in body
+
     async def test_connect_happy_path(self):
         r = _authed()
         self._wire(r)
@@ -634,6 +689,7 @@ class TestContactsBehaviour:
             password="p",
         )
         assert resp.status_code == 200
+        assert resp.headers["HX-Trigger"] == "sourceAdded"
         r.app.state.contacts_action.connect.assert_awaited_once()
 
     async def test_connect_error_shows_message(self):
@@ -649,7 +705,10 @@ class TestContactsBehaviour:
             username="u",
             password="p",
         )
-        assert "dav kaputt" in resp.body.decode()
+        assert "HX-Trigger" not in resp.headers
+        assert 'role="alert"' in resp.body.decode()
+        assert "Verbindung fehlgeschlagen" in resp.body.decode()
+        assert "dav kaputt" not in resp.body.decode()
 
     async def test_disconnect_happy_path(self):
         r = _authed()

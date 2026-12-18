@@ -74,7 +74,7 @@ class CardDAVSourceManager:
             raise ValueError("Name ist zu lang (max 200 Zeichen)")
 
         if not name.strip():
-            name = url.split("//", 1)[-1].split("/")[0][:80]
+            name = hostname[:80]
 
         enc_password = self._enc.encrypt(auth_password) if self._enc and auth_password else auth_password
         row = await self._contacts.add_source(

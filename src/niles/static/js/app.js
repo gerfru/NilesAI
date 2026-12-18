@@ -554,6 +554,7 @@ function _syncCalAuthFields() {
     var sel = document.getElementById("cal-source-type");
     var authFields = document.getElementById("caldav-auth-fields");
     if (!sel || !authFields) return;
+    authFields.disabled = sel.value !== "caldav";
     if (sel.value === "caldav") {
         authFields.classList.remove("hidden");
     } else {
@@ -572,26 +573,21 @@ _syncCalAuthFields();
 /* Re-init after HTMX settles (in case the form DOM is swapped) */
 document.body.addEventListener("htmx:afterSettle", _syncCalAuthFields);
 
-document.body.addEventListener("click", function(evt) {
-    if (!evt.target.hasAttribute("data-calendar-add")) return;
-    /* Populate hidden form fields from visible inputs before htmx submit */
-    const type = document.getElementById("cal-source-type");
-    const name = document.getElementById("cal-source-name");
-    const url = document.getElementById("cal-source-url");
-    const user = document.getElementById("cal-source-user");
-    const password = document.getElementById("cal-source-password");
-
-    if (type) document.getElementById("cal-form-type").value = type.value;
-    if (name) document.getElementById("cal-form-name").value = name.value;
-    if (url) document.getElementById("cal-form-url").value = url.value;
-    if (user) document.getElementById("cal-form-user").value = user.value;
-    if (password) document.getElementById("cal-form-password").value = password.value;
-
-    /* Validate URL is provided */
-    if (!url || !url.value.trim()) {
-        evt.preventDefault();
-        return;
-    }
+// Only clear the submitted draft, never changes made while the request was in flight.
+document.body.addEventListener("htmx:beforeRequest", function(evt) {
+    const form = evt.detail.elt;
+    if (!form.matches("form[data-source-form]")) return;
+    const changed = () => { form.removeEventListener("sourceAdded", reset); };
+    const reset = () => {
+        form.reset();
+        _syncCalAuthFields();
+    };
+    form.addEventListener("input", changed);
+    form.addEventListener("sourceAdded", reset);
+    evt.detail.xhr.addEventListener("loadend", () => {
+        changed();
+        form.removeEventListener("input", changed);
+    }, { once: true });
 });
 
 /* Weather location search -- select a result, show preview with save button */

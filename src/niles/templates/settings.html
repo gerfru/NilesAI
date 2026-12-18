@@ -101,6 +101,35 @@
 <div class="settings-section">
     <h3 class="text-lg font-semibold mb-1 text-zinc-900 dark:text-white">Kontakte (CardDAV)</h3>
     <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-4">Synchronisiere Kontakte von einem CardDAV-Server.</p>
+    <form id="carddav-connect" method="post" data-source-form hx-post="/ui/api/contacts/connect"
+          hx-target="#carddav-status-container"
+          hx-swap="innerHTML" hx-disabled-elt="find button"
+          class="mt-3">
+        <div class="flex flex-col sm:flex-row gap-2 mb-2">
+            <label for="carddav-url" class="sr-only">CardDAV URL</label>
+            <input type="url" name="url" id="carddav-url" placeholder="https://dav.example.com/carddav/..."
+                   maxlength="2048" required
+                   class="flex-1 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <label for="carddav-username" class="sr-only">Benutzername</label>
+            <input type="text" name="username" id="carddav-username" placeholder="Benutzername"
+                   maxlength="256" required
+                   class="flex-1 sm:max-w-[12rem] px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <label for="carddav-password" class="sr-only">Passwort</label>
+            <input type="password" name="password" id="carddav-password" placeholder="Passwort"
+                   maxlength="256" required
+                   class="flex-1 sm:max-w-[12rem] px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+            <button type="submit"
+                    class="px-4 py-2 text-sm text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded-lg cursor-pointer shrink-0">Hinzufügen</button>
+        </div>
+        <div class="htmx-indicator items-center gap-2 py-2 text-sm text-zinc-500 dark:text-zinc-400">
+            <svg class="animate-spin h-4 w-4 shrink-0" width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+            </svg>
+            Verbinde und synchronisiere Kontakte...
+        </div>
+    </form>
+
     <div id="carddav-status-container"
          hx-get="/ui/api/contacts/status"
          hx-trigger="load"
@@ -243,49 +272,41 @@
     <h3 class="text-lg font-semibold mb-1 text-zinc-900 dark:text-white">Kalenderquellen</h3>
     <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-4">ICS-Abonnements (nur lesen) und CalDAV-Kalender (lesen + schreiben). Termine erscheinen in der Kalendersuche.</p>
 
-    <div class="mb-4" id="calendar-add-form">
+    <form method="post" class="mb-4" id="calendar-add-form" data-source-form hx-post="/ui/api/calendar/sources"
+          hx-target="#calendar-sources-container" hx-swap="innerHTML">
         <div class="flex flex-col sm:flex-row gap-2 mb-2">
             <div class="flex gap-2">
                 <label for="cal-source-type" class="sr-only">Quellentyp</label>
-                <select id="cal-source-type"
+                <select id="cal-source-type" name="source_type"
                         class="w-28 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
                     <option value="ics">ICS</option>
                     <option value="caldav">CalDAV</option>
                 </select>
                 <label for="cal-source-name" class="sr-only">Quellenname</label>
-                <input type="text" id="cal-source-name" placeholder="Name (optional)"
+                <input type="text" id="cal-source-name" name="name" placeholder="Name (optional)"
                        maxlength="200"
                        class="flex-1 sm:w-36 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             </div>
             <div class="flex gap-2 flex-1">
                 <label for="cal-source-url" class="sr-only">Quellen-URL</label>
-                <input type="url" id="cal-source-url" placeholder="https://..."
+                <input type="url" id="cal-source-url" name="url" placeholder="https://..."
                        maxlength="2048" required
                        class="flex-1 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-                <form hx-post="/ui/api/calendar/sources"
-                      hx-target="#calendar-sources-container"
-                      hx-swap="innerHTML" class="contents">
-                    <input type="hidden" name="source_type" id="cal-form-type" value="ics">
-                    <input type="hidden" name="name" id="cal-form-name" value="">
-                    <input type="hidden" name="url" id="cal-form-url" value="">
-                    <input type="hidden" name="auth_user" id="cal-form-user" value="">
-                    <input type="hidden" name="auth_password" id="cal-form-password" value="">
-                    <button type="submit" data-calendar-add
-                            class="px-4 py-2 text-sm text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded-lg cursor-pointer shrink-0">Hinzufügen</button>
-                </form>
+                <button type="submit"
+                        class="px-4 py-2 text-sm text-white bg-zinc-900 dark:bg-zinc-600 hover:bg-zinc-700 dark:hover:bg-zinc-500 rounded-lg cursor-pointer shrink-0">Hinzufügen</button>
             </div>
         </div>
-        <div id="caldav-auth-fields" class="hidden flex gap-2 mb-2 sm:pl-[7.5rem]">
+        <fieldset id="caldav-auth-fields" disabled class="hidden flex gap-2 mb-2 sm:pl-[7.5rem]">
             <label for="cal-source-user" class="sr-only">Benutzername</label>
-            <input type="text" id="cal-source-user" placeholder="Benutzername"
+            <input type="text" id="cal-source-user" name="auth_user" placeholder="Benutzername"
                    maxlength="256"
                    class="flex-1 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
             <label for="cal-source-password" class="sr-only">Passwort</label>
-            <input type="password" id="cal-source-password" placeholder="Passwort"
+            <input type="password" id="cal-source-password" name="auth_password" placeholder="Passwort"
                    maxlength="256"
                    class="flex-1 px-3 py-2 border border-zinc-300 dark:border-zinc-600 rounded-lg bg-white dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-        </div>
-    </div>
+        </fieldset>
+    </form>
 
     <div id="calendar-sources-container"
          hx-get="/ui/api/calendar/sources"

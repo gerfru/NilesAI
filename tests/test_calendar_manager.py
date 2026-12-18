@@ -77,6 +77,13 @@ END:VCALENDAR"""
 
 
 class TestAddSource:
+    @patch("niles.sync.manager.is_private_host", return_value=False)
+    async def test_default_name_keeps_query_only_in_sync_url(self, _private, manager, pool):
+        url = "https://dav.example.org?subscription=synthetic"
+        pool.fetchrow.return_value = {"id": 1}
+        await manager.add_source(name="", url=url, user_id=1)
+        assert pool.fetchrow.await_args.args[1:3] == ("dav.example.org", url)
+
     async def test_validates_https(self, manager):
         with pytest.raises(ValueError, match="HTTPS"):
             await manager.add_source(

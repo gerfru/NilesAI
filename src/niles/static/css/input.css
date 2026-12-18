@@ -385,7 +385,7 @@
     line-height: 1.6;
     overflow-wrap: anywhere;
 }
-.chat-assistant-content > :is(p, blockquote) { max-width: 70ch; }
+.chat-assistant-content > :is(p, blockquote, ul, ol) { max-width: 70ch; }
 .chat-assistant-content table { display: block; overflow-x: auto; text-align: left; }
 .chat-assistant-content :is(th, td) { padding: .45rem .75rem; border-bottom: 1px solid var(--niles-border); }
 .chat-sources { margin-top: .875rem; color: var(--niles-muted); font-size: .875rem; overflow-wrap: anywhere; }
@@ -484,6 +484,7 @@ html:not(.dark) .settings-section :is(.text-green-600, .text-emerald-600) { @app
 html:not(.dark) .settings-section :is(.text-red-500, .text-red-600) { @apply text-red-700; }
 html:not(.dark) .settings-section .text-amber-600 { @apply text-amber-800; }
 .settings-section .flex { flex-wrap: wrap; }
+.source-info { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: .75rem; }
 .settings-section :is(#whatsapp-container, #signal-container):has(> form[hx-post$="/disconnect"]) {
     display: flex;
     flex-wrap: wrap;

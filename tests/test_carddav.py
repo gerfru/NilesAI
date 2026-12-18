@@ -81,6 +81,15 @@ def sync(pool):
 
 
 class TestCardDAVSourceManager:
+    @patch("niles.sync.carddav_manager.is_private_host", return_value=False)
+    async def test_default_name_uses_only_hostname(self, _private):
+        pool = AsyncMock()
+        pool.fetchrow.return_value = {"id": 1}
+        manager = CardDAVSourceManager(ContactStore(pool), client=AsyncMock())
+        url = "https://dav.example.org:8443?account=synthetic"
+        await manager.add_source(url, "example", "", user_id=1)
+        assert pool.fetchrow.await_args.args[1:3] == ("dav.example.org", url)
+
     @pytest.mark.parametrize("encrypted", [True, False])
     async def test_migrate_legacy_password(self, encrypted):
         pool = AsyncMock()

@@ -82,6 +82,8 @@ class CalendarSourceManager:
         # SSRF protection: block private/internal IPs
         parsed = urlparse(url)
         hostname = parsed.hostname or ""
+        if not name.strip():
+            name = hostname[:80]
         if is_private_host(hostname):
             raise ValueError("Interne Adressen sind nicht erlaubt")
         # Strip embedded credentials from URL
@@ -204,7 +206,7 @@ class CalendarSourceManager:
         """
         source_id = source["id"]
         url = source["url"]
-        logger.info("Syncing ICS source '%s' from %s", source["name"], url)
+        logger.info("Syncing ICS source %d", source_id)
 
         try:
             ics_text = await self._fetch_ics(url)

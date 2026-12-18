@@ -298,11 +298,11 @@ Clears the chat history of the current user. Requires CSRF token.
 
 ### GET /ui/api/calendar/sources
 
-Returns the list of all configured calendar sources as an HTML fragment (htmx). Shows name, URL, type badge (ICS/CalDAV), sync status, and errors.
+Returns the signed-in user's sources as an HTML fragment (htmx). Displays a name, provider hostname, type (ICS/CalDAV), access mode and sync status. Duplicate display names include the source ID. Neither subscription URLs nor raw sync errors are returned in the list.
 
 ### POST /ui/api/calendar/sources
 
-Adds a new calendar source. Expects form fields: `source_type` (ics/caldav), `name`, `url`, optional `auth_user`, `auth_password`. Returns the updated source list as HTML fragment.
+Adds a new calendar source. Expects form fields: `source_type` (ics/caldav), `name`, `url`, optional `auth_user`, `auth_password`. Returns the updated source list as HTML fragment. Only successful additions send `HX-Trigger: sourceAdded`, so validation errors leave the draft intact. An empty name defaults to the hostname.
 
 **Validation:** Only HTTPS URLs, max 2048 characters URL, max 200 characters name.
 
@@ -350,11 +350,11 @@ Starts the Signal linking process. Returns the signal_status HTML fragment in "c
 
 ### GET /ui/api/contacts/status
 
-Returns the CardDAV connection status as an HTML fragment. Shows number of synced contacts and last sync time.
+Returns the CardDAV connection status as an HTML fragment. Shows the display name, provider hostname, number of synced contacts and last sync time without returning stored connection URLs or raw sync errors. The form keeps unsaved edits across fragment updates.
 
 ### POST /ui/api/contacts/connect
 
-Tests CardDAV connection with the provided credentials (`url`, `username`, `password`). On success: saves credentials in settings store, starts initial sync, and registers daily sync job.
+Tests the CardDAV connection with the provided credentials (`url`, `username`, `password`). On success, saves the source, starts the initial sync and returns `HX-Trigger: sourceAdded` to clear the submitted draft.
 
 ### POST /ui/api/contacts/{source_id}/disconnect
 
